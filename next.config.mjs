@@ -8,7 +8,6 @@ const nextConfig = {
   experimental: {
     agentFeedback: true,
   },
-  cacheComponents: true,
   reactCompiler: true,
   turbopack: {
     rules: {
