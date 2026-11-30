@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./portal.css";
 
 :root {
   color-scheme: light;
@@ -113,6 +114,24 @@ textarea:focus-visible {
   display: grid;
   gap: 7px;
   margin-top: 40px;
+}
+
+.sidebar-portal-link {
+  min-height: 32px;
+  margin: 20px 4px -27px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgb(255 255 255 / 68%);
+  cursor: pointer;
+  font-size: 10px;
+  text-align: left;
+}
+
+.sidebar-portal-link:hover {
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
 }
 
 .side-nav-link {
@@ -810,6 +829,14 @@ textarea:focus-visible {
   border-radius: 13px;
 }
 
+.menu-card > .menu-product-image {
+  width: 136px;
+  height: 65px;
+  flex: 0 0 auto;
+  border-radius: 13px;
+  object-fit: cover;
+}
+
 .add-button {
   min-height: 24px;
   padding: 3px 10px;
@@ -1220,6 +1247,17 @@ textarea:focus-visible {
   resize: vertical;
 }
 
+.owner-field input[type="file"] {
+  padding: 8px;
+  background: var(--canvas);
+}
+
+.owner-image-hint {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
 .owner-field input:focus,
 .owner-field select:focus,
 .owner-field textarea:focus {
@@ -1340,6 +1378,24 @@ textarea:focus-visible {
   background: #e7f2e9;
   color: var(--success);
   font-size: 12px;
+}
+
+.preorder-whatsapp-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.preorder-whatsapp-links .primary-button {
+  background: #197649;
+  border-color: #197649;
+  color: #fff;
+  text-decoration: none;
+}
+
+.preorder-whatsapp-links .primary-button:hover {
+  background: #125e39;
 }
 
 .dialog-backdrop {
@@ -1573,7 +1629,8 @@ button:disabled {
   }
 
   .app-sidebar > .brand span,
-  .sidebar-version {
+  .sidebar-version,
+  .sidebar-portal-link {
     display: none;
   }
 

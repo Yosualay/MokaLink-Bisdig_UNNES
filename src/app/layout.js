@@ -12,9 +12,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "MokaLink — Dukung UMKM Sekitar",
+  title: "LokaLink — Dukung UMKM Sekitar",
   description:
-    "Temukan makanan, minuman, dan jasa UMKM di sekitar kamu dengan MokaLink.",
+    "Temukan makanan, minuman, dan jasa UMKM di sekitar kamu dengan LokaLink.",
 };
 
 export default function RootLayout({ children }) {

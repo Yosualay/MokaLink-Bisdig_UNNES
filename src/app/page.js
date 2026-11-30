@@ -3,13 +3,15 @@
 import Image from "next/image";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { getMenuImageUrl, registerOwnerBusinessWithMenuImage } from "@/lib/owner-business";
+import Portal from "./Portal";
 
 const categories = [
-  { id: "Makanan", icon: "/category-food.png" },
-  { id: "Minuman", icon: "/category-drink.png" },
-  { id: "Laundry", icon: "/category-laundry.png" },
-  { id: "Bengkel", icon: "/category-repair.png" },
-  { id: "Cetak", icon: "/category-print.png" },
+  { id: "Makanan", icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/category-food.png` },
+  { id: "Minuman", icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/category-drink.png` },
+  { id: "Laundry", icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/category-laundry.png` },
+  { id: "Bengkel", icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/category-repair.png` },
+  { id: "Cetak", icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/category-print.png` },
 ];
 
 const categoryImages = new Map(categories.map((category) => [category.id, category.icon]));
@@ -19,6 +21,7 @@ function mapBusinessRecord(record) {
     id: product.id,
     name: product.name,
     price: Number(product.price),
+    image: getMenuImageUrl(product.image_path),
   }));
   const productPrices = products.map((product) => product.price);
 
@@ -26,7 +29,7 @@ function mapBusinessRecord(record) {
     id: record.id,
     name: record.name,
     category: record.category,
-    image: record.image_path || categoryImages.get(record.category) || categories[0].icon,
+    image: getMenuImageUrl(record.image_path) || categoryImages.get(record.category) || categories[0].icon,
     price: Number(record.starting_price) || (productPrices.length ? Math.min(...productPrices) : 0),
     distance: Number(record.distance_km),
     rating: Number(record.rating),
@@ -64,7 +67,7 @@ function formatOrderDate(value) {
 
 function Logo() {
   return (
-    <a className="brand" href="#beranda" aria-label="MokaLink, beranda">
+    <a className="brand" href="#beranda" aria-label="LokaLink, beranda">
       <svg viewBox="0 0 52 60" fill="none" aria-hidden="true">
         <path
           d="M25 5V1m13 9 3-3M12 10 9 7m16 13v25m-8-16v19m16-25v22m8-16v13M25 46l15-14a4 4 0 0 1 6 6L30 54a15 15 0 0 1-10 4h-3A14 14 0 0 1 3 44V34a4 4 0 0 1 8 0v8-13a4 4 0 0 1 8 0"
@@ -74,7 +77,7 @@ function Logo() {
           strokeLinejoin="round"
         />
       </svg>
-      <span>MokaLink</span>
+      <span>LokaLink</span>
     </a>
   );
 }
@@ -215,7 +218,7 @@ function LoginDialog({ onClose, onAuthenticated }) {
   }
 
   return (
-    <DialogFrame className="login-dialog" label={mode === "signup" ? "Daftar akun MokaLink" : "Masuk ke MokaLink"} onClose={onClose}>
+    <DialogFrame className="login-dialog" label={mode === "signup" ? "Daftar akun LokaLink" : "Masuk ke LokaLink"} onClose={onClose}>
       <button className="dialog-close" type="button" aria-label="Tutup login" onClick={onClose}>×</button>
       <Logo />
       <span className="eyebrow">{mode === "signup" ? "BUAT AKUN" : "SELAMAT DATANG"}</span>
@@ -257,15 +260,20 @@ function BusinessImage({ business, className = "" }) {
       width={500}
       height={280}
       sizes="(max-width: 700px) 90vw, 260px"
+      unoptimized
     />
   );
 }
 
 function StoreCard({ business, onOpen, onToggleSave, saved }) {
+  const featuredProduct = business.products.find((product) => product.image);
+
   return (
     <article className="store-card">
       <button className="store-photo-button" type="button" onClick={() => onOpen(business)} aria-label={`Lihat menu ${business.name}`}>
-        <BusinessImage business={business} />
+        {featuredProduct
+          ? <Image className="menu-product-image" src={featuredProduct.image} alt={featuredProduct.name} width={500} height={280} sizes="(max-width: 700px) 90vw, 260px" unoptimized />
+          : <BusinessImage business={business} />}
       </button>
       <div className="store-card-copy">
         <button className="store-name" type="button" onClick={() => onOpen(business)}>{business.name}</button>
@@ -420,7 +428,7 @@ function ProfileView({ user, profile, onChangeProfile, onLogout, onSaveProfile, 
   return (
     <section className="page-view profile-view">
       <div className="page-heading"><h1>Profil</h1></div>
-      <div className="profile-identity"><div className="avatar">{(profile.full_name || user.email || "U").slice(0, 1).toUpperCase()}</div><div><h2>{profile.full_name || "Pengguna MokaLink"}</h2><p>{user.email}</p></div></div>
+      <div className="profile-identity"><div className="avatar">{(profile.full_name || user.email || "U").slice(0, 1).toUpperCase()}</div><div><h2>{profile.full_name || "Pengguna LokaLink"}</h2><p>{user.email}</p></div></div>
       <form className="profile-form" onSubmit={(event) => { event.preventDefault(); onSaveProfile(); }}>
         <label htmlFor="profile-name">Nama</label><input id="profile-name" maxLength={120} value={profile.full_name} onChange={(event) => onChangeProfile("full_name", event.target.value)} required />
         <label htmlFor="profile-phone">Nomor HP</label><input id="profile-phone" maxLength={40} inputMode="tel" placeholder="08xx xxxx xxxx" value={profile.phone} onChange={(event) => onChangeProfile("phone", event.target.value)} />
@@ -442,6 +450,8 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
   const [address, setAddress] = useState("");
   const [ownerName, setOwnerName] = useState(null);
   const [phone, setPhone] = useState(null);
+  const [menuImageFile, setMenuImageFile] = useState(null);
+  const [imageInputKey, setImageInputKey] = useState(0);
   const [products, setProducts] = useState([{ name: "", price: "" }]);
 
   async function submitRegistration(event) {
@@ -453,6 +463,7 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
       address,
       ownerName: ownerName ?? profile.full_name ?? user.user_metadata?.full_name ?? "",
       phone: phone ?? profile.phone ?? "",
+      imageFile: menuImageFile,
       products: products.map((product) => ({
         name: product.name,
         price: Number(product.price),
@@ -467,6 +478,8 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
       setOwnerName(null);
       setPhone(null);
       setProducts([{ name: "", price: "" }]);
+      setMenuImageFile(null);
+      setImageInputKey((key) => key + 1);
     }
   }
 
@@ -474,12 +487,12 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
     <section className="page-view owner-registration-view">
       <div className="page-heading">
         <h1>Daftarkan UMKM</h1>
-        <p>Lengkapi profil usaha dan menu atau layanan agar langsung tampil di MokaLink.</p>
+        <p>Lengkapi profil usaha dan menu atau layanan agar langsung tampil di LokaLink.</p>
       </div>
       {!user ? (
         <div className="empty-card">
           <h2>Masuk sebagai pemilik UMKM</h2>
-          <p>Gunakan akun MokaLink untuk menghubungkan usaha dengan pemiliknya.</p>
+          <p>Gunakan akun LokaLink untuk menghubungkan usaha dengan pemiliknya.</p>
           <button className="primary-button" type="button" onClick={onLogin}>Masuk / Daftar</button>
         </div>
       ) : (
@@ -498,7 +511,7 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
                 <textarea id="owner-business-description" maxLength={1000} rows={3} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Ceritakan produk atau layanan utama" />
               </label>
               <label className="owner-field owner-field-wide" htmlFor="owner-business-address">Alamat usaha
-                <input id="owner-business-address" maxLength={500} value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Alamat atau patokan lokasi" />
+                <input id="owner-business-address" maxLength={500} value={address} onChange={(event) => setAddress(event.target.value)} placeholder="Alamat atau patokan lokasi" required />
               </label>
               <label className="owner-field" htmlFor="owner-name">Nama pemilik
                 <input id="owner-name" maxLength={120} value={ownerName ?? profile.full_name ?? user.user_metadata?.full_name ?? ""} onChange={(event) => setOwnerName(event.target.value)} required />
@@ -523,6 +536,10 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
                   <button className="secondary-button small-button owner-remove-product" type="button" aria-label={`Hapus menu ${index + 1}`} disabled={products.length === 1} onClick={() => setProducts((current) => current.filter((_, itemIndex) => itemIndex !== index))}>Hapus</button>
                 </div>
               ))}
+              <label className="owner-field" htmlFor="owner-menu-image">Foto menu
+                <input id="owner-menu-image" key={imageInputKey} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setMenuImageFile(event.target.files?.[0] || null)} required />
+                <small className="owner-image-hint">JPG, PNG, atau WebP · maksimal 5 MB</small>
+              </label>
             </div>
             <button className="primary-button owner-submit-button" type="submit" disabled={saving}>{saving ? "Menyimpan..." : "Daftarkan dan tampilkan usaha"}</button>
           </form>
@@ -559,15 +576,16 @@ function CheckoutView({ cartEntries, onBack, onPlaceOrder, profile, onChangeProf
   );
 }
 
-function Sidebar({ activePage, setActivePage, onLogin, onLogout, user }) {
+function Sidebar({ activePage, setActivePage, onLogin, onLogout, user, onPortalHome }) {
   return (
     <aside className="app-sidebar">
       <Logo />
+      <button className="sidebar-portal-link" type="button" onClick={onPortalHome}>← LokaLink</button>
       <nav className="side-nav" aria-label="Menu utama">
         {navItems.map((item) => <button className={`side-nav-link${activePage === item.id ? " active" : ""}`} key={item.id} type="button" onClick={() => setActivePage(item.id)}>{item.label}</button>)}
       </nav>
       {user ? <div className="sidebar-account"><span title={user.email}>{user.email}</span><button className="sidebar-login" type="button" onClick={onLogout}>Keluar</button></div> : <button className="sidebar-login" type="button" onClick={onLogin}>Masuk / Daftar</button>}
-      <span className="sidebar-version">MokaLink</span>
+      <span className="sidebar-version">LokaLink</span>
     </aside>
   );
 }
@@ -667,6 +685,7 @@ function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, pro
 }
 
 export default function Home() {
+  const [portalRole, setPortalRole] = useState("landing");
   const [activePage, setActivePage] = useState("home");
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("");
@@ -700,6 +719,7 @@ export default function Home() {
   const [ownerError, setOwnerError] = useState("");
   const [savingOwnerBusiness, setSavingOwnerBusiness] = useState(false);
   const [filters, setFilters] = useState({ maxPrice: null, maxDistance: null, minRating: null });
+  const [whatsappLinks, setWhatsappLinks] = useState([]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -739,7 +759,7 @@ export default function Home() {
     async function loadBusinesses() {
       const { data, error } = await supabase
         .from("businesses")
-        .select("id, name, category, description, address, image_path, starting_price, distance_km, rating, queue_count, open_until, products(id, name, price)")
+        .select("id, name, category, description, address, image_path, starting_price, distance_km, rating, queue_count, open_until, products(id, name, price, image_path)")
         .eq("is_active", true)
         .order("sort_order", { ascending: true })
         .order("created_at", { ascending: true });
@@ -891,7 +911,7 @@ export default function Home() {
 
   async function registerOwnerBusiness(details) {
     if (!supabase || !authUser) {
-      setOwnerError("Masuk ke akun MokaLink sebelum mendaftarkan UMKM.");
+      setOwnerError("Masuk ke akun LokaLink sebelum mendaftarkan UMKM.");
       return false;
     }
 
@@ -899,23 +919,14 @@ export default function Home() {
     setOwnerNotice("");
     setOwnerError("");
     try {
-      const { error } = await supabase.rpc("register_owner_business", {
-        p_name: details.name.trim(),
-        p_category: details.category,
-        p_description: details.description.trim(),
-        p_address: details.address.trim(),
-        p_owner_name: details.ownerName.trim(),
-        p_contact_phone: details.phone.trim(),
-        p_products: details.products,
-      });
-      if (error) throw error;
+      await registerOwnerBusinessWithMenuImage(authUser, details, details.imageFile);
 
       setProfile((current) => ({
         ...current,
         full_name: details.ownerName.trim(),
         phone: details.phone.trim(),
       }));
-      setOwnerNotice("UMKM berhasil didaftarkan dan langsung tampil di katalog.");
+      setOwnerNotice("UMKM disetujui otomatis dan langsung tampil di katalog pelanggan.");
       setBusinessRefresh((current) => current + 1);
       return true;
     } catch (error) {
@@ -986,6 +997,8 @@ export default function Home() {
 
     setSubmittingOrder(true);
     setOrderNotice("");
+    setWhatsappLinks([]);
+    let orderSaved = false;
     try {
       const { data, error } = await supabase.rpc("create_customer_order", {
         p_buyer_name: details.buyerName.trim(),
@@ -1003,22 +1016,57 @@ export default function Home() {
         })),
       });
       if (error) throw error;
+      orderSaved = true;
       setCart([]);
       setPromoApplied(false);
       setPromoMessage("");
       setActivePage("history");
       setAccountRefresh((current) => current + 1);
-      setOrderNotice(`Pesanan ${data} berhasil disimpan ke akunmu.`);
+      const byBusiness = new Map();
+      for (const entry of cartEntries) {
+        const group = byBusiness.get(entry.business.id) || { business: entry.business, items: [] };
+        group.items.push(entry);
+        byBusiness.set(entry.business.id, group);
+      }
+      const contactResults = await Promise.all([...byBusiness.values()].map(async (group) => {
+        const { data: phone, error: contactError } = await supabase.rpc("get_business_whatsapp", {
+          p_business_id: group.business.id,
+        });
+        if (contactError) throw contactError;
+        const digits = String(phone || "").replace(/\D/g, "");
+        const number = digits.startsWith("0") ? `62${digits.slice(1)}` : digits.startsWith("8") ? `62${digits}` : digits;
+        if (!number) return null;
+        const itemLines = group.items.map((entry) => `- ${entry.product.name} x${entry.quantity} (${formatCurrency(entry.product.price * entry.quantity)})`).join("\n");
+        const message = `Halo ${group.business.name}, saya ingin konfirmasi pre-order ${data}:\n${itemLines}\nPemesan: ${details.buyerName.trim()}\nWaktu: ${details.pickupTime === "later" ? "Sesuai catatan" : "Secepatnya"}\nCatatan: ${details.note.trim() || "-"}`;
+        return { businessName: group.business.name, href: `https://wa.me/${number}?text=${encodeURIComponent(message)}` };
+      }));
+      const readyLinks = contactResults.filter(Boolean);
+      setWhatsappLinks(readyLinks);
+      setOrderNotice(readyLinks.length
+        ? `Pre-order ${data} tersimpan. Lanjutkan konfirmasi ke UMKM melalui WhatsApp.`
+        : `Pesanan ${data} berhasil disimpan, tetapi nomor WhatsApp UMKM belum tersedia.`);
     } catch (error) {
-      setOrderNotice(`Gagal menyimpan pesanan: ${error.message}`);
+      setOrderNotice(orderSaved
+        ? `Gagal membuat tautan WhatsApp. Pesanan sudah tersimpan: ${error.message}`
+        : `Gagal menyimpan pesanan: ${error.message}`);
     } finally {
       setSubmittingOrder(false);
     }
   }
 
+  if (portalRole !== "customer") {
+    return (
+      <Portal
+        role={portalRole}
+        onSelectRole={setPortalRole}
+        onCustomer={() => setPortalRole("customer")}
+      />
+    );
+  }
+
   return (
     <div className="app-shell">
-      <Sidebar activePage={activePage === "menu" || activePage === "category" ? "home" : activePage} setActivePage={(page) => { setActivePage(page); setActiveCategory(""); }} onLogin={() => setLoginOpen(true)} onLogout={signOut} user={authUser} />
+      <Sidebar activePage={activePage === "menu" || activePage === "category" ? "home" : activePage} setActivePage={(page) => { setActivePage(page); setActiveCategory(""); }} onLogin={() => setLoginOpen(true)} onLogout={signOut} user={authUser} onPortalHome={() => setPortalRole("landing")} />
       <main className="main-content">
         {accountError && <p className="order-notice error-notice" role="alert">{accountError}</p>}
         {businessError && <p className="order-notice error-notice" role="alert">{businessError}</p>}
@@ -1034,6 +1082,7 @@ export default function Home() {
         {activePage === "checkout" && <CheckoutView cartEntries={cartEntries} onBack={() => setActivePage("home")} onPlaceOrder={placeOrder} profile={profile} onChangeProfile={(field, value) => setProfile((current) => ({ ...current, [field]: value }))} fulfillment={fulfillment} promoApplied={promoApplied} submitting={submittingOrder} />}
         {activePage === "owner-registration" && <OwnerRegistrationView user={authUser} profile={profile} onLogin={() => setLoginOpen(true)} onRegister={registerOwnerBusiness} saving={savingOwnerBusiness} notice={ownerNotice} error={ownerError} />}
         {orderNotice && <p className={`order-notice${orderNotice.startsWith("Gagal") ? " error-notice" : ""}`} role={orderNotice.startsWith("Gagal") ? "alert" : "status"}><span>{orderNotice}</span><button type="button" onClick={() => setOrderNotice("")}>Tutup</button></p>}
+        {whatsappLinks.length > 0 && <div className="preorder-whatsapp-links" aria-label="Konfirmasi pre-order melalui WhatsApp">{whatsappLinks.map((item) => <a className="primary-button" href={item.href} target="_blank" rel="noreferrer" key={item.businessName}>Konfirmasi ke {item.businessName} ↗</a>)}</div>}
       </main>
       <CartPanel entries={cartEntries} onChangeQuantity={changeQuantity} fulfillment={fulfillment} setFulfillment={setFulfillment} promo={promo} setPromo={setPromo} promoApplied={promoApplied} setPromoApplied={setPromoApplied} promoMessage={promoMessage} setPromoMessage={setPromoMessage} subtotal={subtotal} activePage={activePage} savedStores={savedStores} comparedStores={savedStores.filter((business) => selectedIds.includes(business.id))} onClearSaved={() => { setSavedIds([]); setSelectedIds([]); }} onLogin={() => authUser ? setActivePage("profile") : setLoginOpen(true)} onSaveProfile={saveProfile} filters={filters} setFilters={setFilters} onCheckout={beginCheckout} user={authUser} orders={orders} profile={profile} submittingOrder={submittingOrder} />
       {loginOpen && <LoginDialog onClose={() => { setLoginOpen(false); setPendingCheckout(false); }} onAuthenticated={handleAuthenticated} />}
