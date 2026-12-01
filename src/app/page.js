@@ -17,13 +17,25 @@ const categories = [
 const categoryImages = new Map(categories.map((category) => [category.id, category.icon]));
 
 function mapBusinessRecord(record) {
+  const activeSubscription = (record.business_subscriptions || [])
+    .filter((subscription) =>
+      subscription.status === "active"
+      && subscription.starts_at
+      && subscription.expires_at
+      && new Date(subscription.starts_at).getTime() <= Date.now()
+      && new Date(subscription.expires_at).getTime() > Date.now(),
+    )
+    .sort((a, b) => new Date(b.expires_at).getTime() - new Date(a.expires_at).getTime())[0];
+  const promotedProductIds = new Set(activeSubscription?.promoted_product_ids || []);
   const products = (record.products || []).map((product) => ({
     id: product.id,
     name: product.name,
     price: Number(product.price),
     image: getMenuImageUrl(product.image_path),
+    isPromoted: promotedProductIds.has(product.id),
   }));
   const productPrices = products.map((product) => product.price);
+  const promotionPriority = activeSubscription?.plan_id === "boost_25k" ? 2 : activeSubscription ? 1 : 0;
 
   return {
     id: record.id,
@@ -38,7 +50,24 @@ function mapBusinessRecord(record) {
     description: record.description,
     address: record.address,
     products,
+    isPromoted: products.some((product) => product.isPromoted),
+    promotionPriority,
   };
+}
+
+function getRecommendedBusinesses(stores) {
+  const promotedGroups = [2, 1].map((priority) =>
+    stores
+      .filter((business) => business.isPromoted && business.promotionPriority === priority)
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  );
+  const dayIndex = Math.floor(Date.now() / 86400000);
+  const rotatedPromoted = promotedGroups.flatMap((group) => {
+    if (group.length < 2) return group;
+    const offset = dayIndex % group.length;
+    return [...group.slice(offset), ...group.slice(0, offset)];
+  });
+  return [...rotatedPromoted, ...stores.filter((business) => !business.isPromoted)];
 }
 
 const navItems = [
@@ -46,7 +75,6 @@ const navItems = [
   { id: "compare", label: "Bandingkan" },
   { id: "history", label: "History" },
   { id: "profile", label: "Profil" },
-  { id: "owner-registration", label: "Daftar UMKM" },
 ];
 
 function formatCurrency(value) {
@@ -65,19 +93,20 @@ function formatOrderDate(value) {
   }).format(new Date(value));
 }
 
+function getPaymentStatusLabel(status) {
+  return ({
+    awaiting_payment: "Menunggu pembayaran",
+    pending_review: "Menunggu verifikasi",
+    paid: "Lunas",
+    rejected: "Bukti perlu diperbaiki",
+    not_required: "",
+  })[status] || "Status pembayaran belum tersedia";
+}
+
 function Logo() {
   return (
     <a className="brand" href="#beranda" aria-label="LokaLink, beranda">
-      <svg viewBox="0 0 52 60" fill="none" aria-hidden="true">
-        <path
-          d="M25 5V1m13 9 3-3M12 10 9 7m16 13v25m-8-16v19m16-25v22m8-16v13M25 46l15-14a4 4 0 0 1 6 6L30 54a15 15 0 0 1-10 4h-3A14 14 0 0 1 3 44V34a4 4 0 0 1 8 0v8-13a4 4 0 0 1 8 0"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-      <span>LokaLink</span>
+      <Image className="brand-logo-image" src="/lokalink-logo.png" alt="" width={1837} height={1282} unoptimized />
     </a>
   );
 }
@@ -266,7 +295,8 @@ function BusinessImage({ business, className = "" }) {
 }
 
 function StoreCard({ business, onOpen, onToggleSave, saved }) {
-  const featuredProduct = business.products.find((product) => product.image);
+  const featuredProduct = business.products.find((product) => product.isPromoted && product.image)
+    || business.products.find((product) => product.image);
 
   return (
     <article className="store-card">
@@ -276,6 +306,7 @@ function StoreCard({ business, onOpen, onToggleSave, saved }) {
           : <BusinessImage business={business} />}
       </button>
       <div className="store-card-copy">
+        {business.isPromoted && <span className="promotion-badge">Dipromosikan</span>}
         <button className="store-name" type="button" onClick={() => onOpen(business)}>{business.name}</button>
         <p>Mulai {formatCurrency(business.price)} · {business.distance.toFixed(1).replace(".", ",")} km · <StarIcon /> {business.rating.toFixed(1).replace(".", ",")}</p>
         <div className="store-actions">
@@ -290,13 +321,21 @@ function StoreCard({ business, onOpen, onToggleSave, saved }) {
 function HomeView({ businessesToShow, businessLoading, search, setSearch, onCategory, onOpen, onToggleSave, savedIds, onNavigate, orders }) {
   return (
     <>
+      <header className="home-welcome">
+        <div>
+          <span className="home-welcome-kicker">LOKALINK · PASAR LOKAL</span>
+          <h1>Yang dekat, jadi lebih berarti.</h1>
+          <p>Temukan makanan, jasa, dan usaha lokal di sekitar kamu.</p>
+        </div>
+        <span className="home-welcome-mark" aria-hidden="true">✦</span>
+      </header>
       <div className="search-bar">
-        <input aria-label="Cari UMKM" placeholder="Cari UMKM atau jasa yang kamu tahu di sini" value={search} onChange={(event) => setSearch(event.target.value)} />
         <span aria-hidden="true">⌕</span>
+        <input aria-label="Cari UMKM" placeholder="Cari usaha atau layanan lokal" value={search} onChange={(event) => setSearch(event.target.value)} />
       </div>
       <section className="dashboard-section category-section">
         <div className="section-title-row">
-          <div><h1>Kategori</h1><p>5 kategori tersedia</p></div>
+          <div><h2>Jelajahi kategori</h2><p>Pilih layanan sesuai kebutuhanmu</p></div>
         </div>
         <div className="category-grid">
           {categories.map((category) => (
@@ -309,16 +348,16 @@ function HomeView({ businessesToShow, businessLoading, search, setSearch, onCate
       </section>
       <section className="dashboard-section">
         <div className="section-title-row">
-          <div><h2>UMKM terdekat</h2><p>Urut dari yang paling murah</p></div>
-          <button className="text-button" type="button" onClick={() => onCategory("")}>Lihat semua</button>
+          <div><h2>Rekomendasi UMKM</h2><p>Promosi berbayar diberi label dan dirotasi setiap hari.</p></div>
+          <button className="text-button" type="button" onClick={() => onCategory("")}>Lihat semua <span aria-hidden="true">→</span></button>
         </div>
         <div className="store-grid">
-          {businessesToShow.slice(0, 3).map((business) => (
+          {getRecommendedBusinesses(businessesToShow).slice(0, 3).map((business) => (
             <StoreCard key={business.id} business={business} onOpen={onOpen} onToggleSave={onToggleSave} saved={savedIds.includes(business.id)} />
           ))}
           {businessLoading
-            ? <p className="empty-message">Memuat UMKM dari database...</p>
-            : businessesToShow.length === 0 && <p className="empty-message">Belum ada UMKM yang cocok. Daftarkan usaha atau coba pencarian lain.</p>}
+            ? <p className="empty-message">Sedang mencari usaha lokal untukmu…</p>
+            : businessesToShow.length === 0 && <p className="empty-message">Belum ada UMKM yang cocok. Coba kata kunci lain atau jelajahi kategori di atas.</p>}
         </div>
       </section>
       <section className="dashboard-section history-preview">
@@ -349,7 +388,7 @@ function MenuView({ business, cart, onAdd }) {
           const item = cart.find((entry) => entry.businessId === business.id && entry.productId === product.id);
           return (
             <article className="menu-card" key={product.id}>
-              <div><h3>{product.name}</h3><p>{formatCurrency(product.price)}</p><button className="primary-button add-button" type="button" onClick={() => onAdd(business, product)}>{item ? `Tambah × ${item.quantity}` : "Tambah"}</button></div>
+              <div>{product.isPromoted && <span className="promotion-badge">Dipromosikan</span>}<h3>{product.name}</h3><p>{formatCurrency(product.price)}</p><button className="primary-button add-button" type="button" onClick={() => onAdd(business, product)}>{item ? `Tambah × ${item.quantity}` : "Tambah"}</button></div>
               <BusinessImage business={business} />
             </article>
           );
@@ -361,16 +400,18 @@ function MenuView({ business, cart, onAdd }) {
 }
 
 function CategoryView({ category, stores, onOpen, onToggleSave, savedIds }) {
-  const [sortBy, setSortBy] = useState("price");
-  const sortedStores = useMemo(() => [...stores].sort((a, b) => sortBy === "rating" ? b.rating - a.rating : sortBy === "distance" ? a.distance - b.distance : a.price - b.price), [sortBy, stores]);
+  const [sortBy, setSortBy] = useState("recommended");
+  const sortedStores = useMemo(() => sortBy === "recommended"
+    ? getRecommendedBusinesses(stores)
+    : [...stores].sort((a, b) => sortBy === "rating" ? b.rating - a.rating : sortBy === "distance" ? a.distance - b.distance : a.price - b.price), [sortBy, stores]);
   return (
     <section className="page-view category-view">
       <div className="page-heading"><h1>{category || "Semua UMKM"}</h1><p>{stores.length} UMKM di sekitarmu</p></div>
-      <div className="sort-chips">{[{ value: "price", label: "Termurah" }, { value: "distance", label: "Terdekat" }, { value: "rating", label: "Rating tertinggi" }].map((item) => <button key={item.value} className={`filter-chip${sortBy === item.value ? " active" : ""}`} type="button" onClick={() => setSortBy(item.value)}>{item.label}</button>)}</div>
+      <div className="sort-chips">{[{ value: "recommended", label: "Rekomendasi" }, { value: "price", label: "Termurah" }, { value: "distance", label: "Terdekat" }, { value: "rating", label: "Rating tertinggi" }].map((item) => <button key={item.value} className={`filter-chip${sortBy === item.value ? " active" : ""}`} type="button" onClick={() => setSortBy(item.value)}>{item.label}</button>)}</div>
       <div className="category-store-list">{sortedStores.map((business) => (
         <article className="category-store-row" key={business.id}>
           <BusinessImage business={business} />
-          <div><h2>{business.name}</h2><p>Mulai {formatCurrency(business.price)} · {business.distance.toFixed(1).replace(".", ",")} km · ★ {business.rating.toFixed(1).replace(".", ",")}</p></div>
+          <div>{business.isPromoted && <span className="promotion-badge">Dipromosikan</span>}<h2>{business.name}</h2><p>Mulai {formatCurrency(business.price)} · {business.distance.toFixed(1).replace(".", ",")} km · ★ {business.rating.toFixed(1).replace(".", ",")}</p></div>
           <button className="secondary-button small-button" type="button" onClick={() => onToggleSave(business.id)}>{savedIds.includes(business.id) ? "Ditandai" : "Tandai"}</button>
           <button className="primary-button small-button" type="button" onClick={() => onOpen(business)}>Lihat informasi</button>
         </article>
@@ -402,7 +443,7 @@ function CompareView({ savedStores, selectedIds, setSelectedIds, onOpen }) {
   );
 }
 
-function HistoryView({ orders, loading, businesses }) {
+function HistoryView({ orders, loading, businesses, onContinuePayment }) {
   const [filter, setFilter] = useState("Semua");
   const visibleOrders = orders.filter((order) =>
     filter === "Semua" ||
@@ -416,7 +457,8 @@ function HistoryView({ orders, loading, businesses }) {
       <div className="order-history-list">{visibleOrders.map((order) => {
         const business = businesses.find((item) => item.id === order.items[0]?.business_id);
         const detail = order.items.map((item) => `${item.product_name} × ${item.quantity}`).join(", ");
-        return <article className="history-order-card" key={order.id}>{business && <BusinessImage business={business} />}<div className="history-order-copy"><h2>{order.businessNames}</h2><p>{order.order_number} · {formatOrderDate(order.created_at)}</p><p>{detail}</p></div><div className="history-order-total"><strong>{formatCurrency(order.total)}</strong><span className={`status-tag ${order.status === "Selesai" ? "status-done" : "status-progress"}`}>{order.status}</span></div></article>;
+        const canContinuePayment = ["awaiting_payment", "rejected"].includes(order.payment_status);
+        return <article className="history-order-card" key={order.id}>{business && <BusinessImage business={business} />}<div className="history-order-copy"><h2>{order.businessNames}</h2><p>{order.order_number} · {formatOrderDate(order.created_at)}</p><p>{detail}</p></div><div className="history-order-total"><strong>{formatCurrency(order.total)}</strong><span className={`status-tag ${order.status === "Selesai" ? "status-done" : "status-progress"}`}>{order.status}</span>{order.payment_status !== "not_required" && <span className={`payment-status-tag payment-${order.payment_status}`}>{getPaymentStatusLabel(order.payment_status)}</span>}{canContinuePayment && <button className="primary-button small-button" type="button" onClick={() => onContinuePayment(order)}>Bayar QRIS</button>}</div></article>;
       })}</div>
       {loading && <p className="empty-message">Memuat riwayat pesanan...</p>}
       {!loading && visibleOrders.length === 0 && <div className="empty-card"><h2>Belum ada pesanan</h2><p>Pesanan yang kamu buat akan tersimpan di akun dan tampil di sini.</p></div>}
@@ -554,24 +596,101 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
 function CheckoutView({ cartEntries, onBack, onPlaceOrder, profile, onChangeProfile, fulfillment, promoApplied, submitting }) {
   const [note, setNote] = useState("");
   const [pickupTime, setPickupTime] = useState("now");
-  const [payment, setPayment] = useState("QRIS");
   const subtotal = cartEntries.reduce((total, entry) => total + entry.product.price * entry.quantity, 0);
   const deliveryFee = fulfillment === "Antar" ? 4000 : 0;
   const discount = promoApplied ? Math.min(2000, subtotal) : 0;
   return (
     <section className="page-view checkout-view">
       <div className="page-heading"><h1>Data diri</h1></div>
-      <form id="checkout-form" className="checkout-form" onSubmit={(event) => { event.preventDefault(); onPlaceOrder({ buyerName: profile.full_name, phone: profile.phone, address: profile.address, note, pickupTime, payment }); }}>
+      <form id="checkout-form" className="checkout-form" onSubmit={(event) => { event.preventDefault(); onPlaceOrder({ buyerName: profile.full_name, phone: profile.phone, address: profile.address, note, pickupTime, payment: "QRIS" }); }}>
         <label htmlFor="checkout-name">Nama</label><input id="checkout-name" autoComplete="name" maxLength={120} value={profile.full_name} onChange={(event) => onChangeProfile("full_name", event.target.value)} required />
         <label htmlFor="checkout-phone">Nomor HP</label><input id="checkout-phone" autoComplete="tel" maxLength={40} placeholder="08xx xxxx xxxx" inputMode="tel" value={profile.phone} onChange={(event) => onChangeProfile("phone", event.target.value)} required />
         {fulfillment === "Antar" && <><label htmlFor="checkout-address">Alamat antar</label><input id="checkout-address" autoComplete="street-address" maxLength={500} value={profile.address} onChange={(event) => onChangeProfile("address", event.target.value)} required /></>}
         <label htmlFor="pickup-time">Waktu pengambilan</label><select id="pickup-time" value={pickupTime} onChange={(event) => setPickupTime(event.target.value)}><option value="now">Ambil sekarang</option><option value="later">Ambil nanti</option></select>
         <label htmlFor="checkout-note">Catatan</label><textarea id="checkout-note" maxLength={1000} placeholder="Tulis catatan untuk penjual" rows={4} value={note} onChange={(event) => setNote(event.target.value)} />
-        <span className="form-label">Metode pembayaran</span>
-        <div className="payment-options">{["QRIS", "Tunai", "E-Wallet"].map((item) => <button key={item} type="button" className={`filter-chip${payment === item ? " active" : ""}`} onClick={() => setPayment(item)}>{item}</button>)}</div>
-        <button className="primary-button mobile-submit" type="submit" disabled={submitting || cartEntries.length === 0}>{submitting ? "Menyimpan pesanan..." : `Bayar sekarang · ${formatCurrency(subtotal + deliveryFee - discount)}`}</button>
+        <div className="checkout-payment-choice"><span>Metode pembayaran</span><strong>QRIS</strong><small>Scan QR dan unggah bukti pembayaran setelah pesanan dibuat.</small></div>
+        <button className="primary-button mobile-submit" type="submit" disabled={submitting || cartEntries.length === 0}>{submitting ? "Menyimpan pesanan..." : `Lanjut bayar · ${formatCurrency(subtotal + deliveryFee - discount)}`}</button>
       </form>
       <button className="text-button back-link" type="button" onClick={onBack}>← Kembali ke keranjang</button>
+    </section>
+  );
+}
+
+function PaymentView({ order, onSubmitProof, onBackToHistory, submitting }) {
+  const [proofFile, setProofFile] = useState(null);
+  const [errorMessage, setErrorMessage] = useState("");
+  const canUploadProof = ["awaiting_payment", "rejected"].includes(order.payment_status);
+
+  function chooseProof(event) {
+    const file = event.target.files?.[0] || null;
+    setErrorMessage("");
+    if (file && (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024)) {
+      setProofFile(null);
+      event.target.value = "";
+      setErrorMessage("Pilih bukti JPG, PNG, atau WebP dengan ukuran maksimal 5 MB.");
+      return;
+    }
+    setProofFile(file);
+  }
+
+  function submitProof(event) {
+    event.preventDefault();
+    setErrorMessage("");
+    if (!proofFile) {
+      setErrorMessage("Pilih gambar bukti pembayaran terlebih dahulu.");
+      return;
+    }
+    onSubmitProof(order, proofFile).catch((error) => setErrorMessage(`Gagal mengirim bukti pembayaran: ${error.message}`));
+  }
+
+  return (
+    <section className="page-view payment-view">
+      <div className="page-heading payment-page-heading">
+        <span className="payment-step-label">{order.payment_status === "paid" ? "PEMBAYARAN SELESAI" : order.payment_status === "pending_review" ? "BUKTI TERKIRIM" : "LANGKAH 2 · PEMBAYARAN"}</span>
+        <h1>{order.payment_status === "paid" ? "Pembayaran berhasil" : order.payment_status === "pending_review" ? "Bukti sedang diverifikasi" : "Selesaikan pembayaran"}</h1>
+        <p>Pesanan <strong>{order.order_number}</strong> · {order.payment_status === "pending_review" ? "Tim LokaLink akan memeriksa bukti pembayaranmu." : order.payment_status === "paid" ? "Pesananmu akan segera diproses." : "Bayar dengan QRIS dan unggah bukti agar pesanan dapat diproses."}</p>
+      </div>
+      {canUploadProof ? (
+        <div className="payment-layout">
+          <section className="payment-qr-card">
+            <div className="payment-qr-heading"><span className="payment-qris-mark">QRIS</span><span>Pindai untuk membayar</span></div>
+            <Image className="payment-qr-image" src="/qris-pembayaran.jpeg" alt="Kode QRIS pembayaran LokaLink" width={612} height={610} unoptimized />
+            <p>Buka aplikasi pembayaran, pindai QRIS ini, lalu masukkan nominal sesuai total pesanan.</p>
+            <div className="payment-amount"><span>Total pembayaran</span><strong>{formatCurrency(order.total)}</strong></div>
+          </section>
+          <div className="payment-instructions">
+            <section className="payment-summary-card">
+              <span className="payment-card-kicker">RINGKASAN PESANAN</span>
+              <div><span>Nomor pesanan</span><strong>{order.order_number}</strong></div>
+              <div className="payment-summary-total"><span>Total dibayar</span><strong>{formatCurrency(order.total)}</strong></div>
+            </section>
+            <section className="payment-steps-card">
+              <h2>Cara membayar</h2>
+              <ol>
+                <li><span>1</span><p>Buka mobile banking atau e-wallet yang mendukung QRIS.</p></li>
+                <li><span>2</span><p>Pindai kode QR, lalu cocokkan nama penerima di aplikasi pembayaran.</p></li>
+                <li><span>3</span><p>Bayar tepat sebesar <strong>{formatCurrency(order.total)}</strong> dan simpan bukti transaksi.</p></li>
+              </ol>
+            </section>
+            <form className="payment-proof-form" onSubmit={submitProof}>
+              <label htmlFor="payment-proof">Unggah bukti pembayaran</label>
+              <input id="payment-proof" type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseProof} required />
+              <small>JPG, PNG, atau WebP · maksimal 5 MB. Pembayaran diverifikasi manual sebelum pesanan diproses.</small>
+              {proofFile && <span className="payment-proof-name">{proofFile.name}</span>}
+              {errorMessage && <p className="payment-inline-error" role="alert">{errorMessage}</p>}
+              <button className="primary-button" type="submit" disabled={submitting}>{submitting ? "Mengirim bukti…" : "Kirim bukti pembayaran"}</button>
+            </form>
+          </div>
+        </div>
+      ) : (
+        <section className={`payment-result-card${order.payment_status === "paid" ? " is-paid" : ""}`}>
+          <span className="payment-result-icon" aria-hidden="true">{order.payment_status === "paid" ? "✓" : "…"}</span>
+          <h2>{order.payment_status === "paid" ? "Pembayaran terverifikasi" : "Terima kasih, bukti pembayaran diterima."}</h2>
+          <p>{order.payment_status === "paid" ? "Pesananmu siap dilanjutkan ke UMKM." : "Status pesanan akan diperbarui setelah tim LokaLink selesai memeriksa pembayaran."}</p>
+          <button className="primary-button" type="button" onClick={onBackToHistory}>Lihat riwayat pesanan</button>
+        </section>
+      )}
+      <button className="text-button back-link" type="button" onClick={onBackToHistory}>← Kembali ke riwayat</button>
     </section>
   );
 }
@@ -585,12 +704,11 @@ function Sidebar({ activePage, setActivePage, onLogin, onLogout, user, onPortalH
         {navItems.map((item) => <button className={`side-nav-link${activePage === item.id ? " active" : ""}`} key={item.id} type="button" onClick={() => setActivePage(item.id)}>{item.label}</button>)}
       </nav>
       {user ? <div className="sidebar-account"><span title={user.email}>{user.email}</span><button className="sidebar-login" type="button" onClick={onLogout}>Keluar</button></div> : <button className="sidebar-login" type="button" onClick={onLogin}>Masuk / Daftar</button>}
-      <span className="sidebar-version">LokaLink</span>
     </aside>
   );
 }
 
-function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, promo, setPromoApplied, promoApplied, setPromo, promoMessage, setPromoMessage, subtotal, onCheckout, activePage, savedStores, comparedStores, onClearSaved, onLogin, onSaveProfile, filters, setFilters, user, orders, profile, submittingOrder }) {
+function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, promo, setPromoApplied, promoApplied, setPromo, promoMessage, setPromoMessage, subtotal, onCheckout, activePage, savedStores, comparedStores, onClearSaved, onLogin, onSaveProfile, filters, setFilters, user, orders, profile, submittingOrder, paymentOrder }) {
   const deliveryFee = fulfillment === "Antar" && entries.length ? 4000 : 0;
   const discount = promoApplied ? Math.min(2000, subtotal) : 0;
   const total = subtotal + deliveryFee - discount;
@@ -631,6 +749,17 @@ function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, pro
         </div>
         <div className="cart-totals history-side-total"><div className="cart-total"><strong>Total</strong><strong>{formatCurrency(latestOrder.total)}</strong></div></div>
         <button className="primary-button cart-submit" type="button" onClick={() => onCheckout()}>Buat pesanan baru</button>
+      </aside>
+    );
+  }
+  if (activePage === "payment" && paymentOrder) {
+    return (
+      <aside className="cart-panel detail-side-panel payment-side-panel">
+        <span className="payment-card-kicker">RINGKASAN PEMBAYARAN</span>
+        <h2 className="cart-panel-title">{paymentOrder.order_number}</h2>
+        <div className="payment-side-total"><span>Total QRIS</span><strong>{formatCurrency(paymentOrder.total)}</strong></div>
+        <span className={`payment-status-tag payment-${paymentOrder.payment_status}`}>{getPaymentStatusLabel(paymentOrder.payment_status)}</span>
+        <p className="cart-empty-copy">Pesanan diproses UMKM setelah pembayaran diverifikasi.</p>
       </aside>
     );
   }
@@ -713,13 +842,14 @@ export default function Home() {
   const [profile, setProfile] = useState({ full_name: "", phone: "", address: "" });
   const [savingProfile, setSavingProfile] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [paymentOrder, setPaymentOrder] = useState(null);
+  const [submittingPaymentProof, setSubmittingPaymentProof] = useState(false);
   const [orderNotice, setOrderNotice] = useState("");
   const [profileNotice, setProfileNotice] = useState("");
   const [ownerNotice, setOwnerNotice] = useState("");
   const [ownerError, setOwnerError] = useState("");
   const [savingOwnerBusiness, setSavingOwnerBusiness] = useState(false);
   const [filters, setFilters] = useState({ maxPrice: null, maxDistance: null, minRating: null });
-  const [whatsappLinks, setWhatsappLinks] = useState([]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -755,6 +885,7 @@ export default function Home() {
 
     let active = true;
     let refreshTimer;
+    let promotionChannel;
 
     async function loadBusinesses() {
       const { data, error } = await supabase
@@ -771,12 +902,51 @@ export default function Home() {
         return;
       }
 
-      const mappedBusinesses = (data || []).map(mapBusinessRecord);
+      const businessRecords = data || [];
+      let subscriptions = [];
+      let subscriptionError = null;
+      if (businessRecords.length > 0) {
+        const result = await supabase
+          .from("business_subscriptions")
+          .select("business_id, plan_id, promoted_product_ids, status, starts_at, expires_at")
+          .in("business_id", businessRecords.map((business) => business.id));
+        subscriptions = result.data || [];
+        subscriptionError = result.error;
+      }
+
+      if (!active) return;
+
+      const subscriptionsByBusiness = new Map();
+      if (!subscriptionError) {
+        for (const subscription of subscriptions || []) {
+          const current = subscriptionsByBusiness.get(subscription.business_id) || [];
+          current.push(subscription);
+          subscriptionsByBusiness.set(subscription.business_id, current);
+        }
+
+        if (!promotionChannel) {
+          promotionChannel = supabase
+            .channel("mokalink-promotions")
+            .on("postgres_changes", { event: "*", schema: "public", table: "business_subscriptions" }, scheduleRefresh)
+            .subscribe((status) => {
+              if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+                setBusinessError("Katalog tetap tampil, tetapi pembaruan promosi langsung belum tersedia.");
+              }
+            });
+        }
+      }
+
+      const mappedBusinesses = businessRecords.map((business) => mapBusinessRecord({
+        ...business,
+        business_subscriptions: subscriptionsByBusiness.get(business.id) || [],
+      }));
       setBusinesses(mappedBusinesses);
       setActiveBusiness((current) =>
         mappedBusinesses.find((business) => business.id === current?.id) || mappedBusinesses[0] || null,
       );
-      setBusinessError("");
+      setBusinessError(subscriptionError
+        ? `Katalog tetap tampil, tetapi promosi belum tersedia. Pastikan migrasi promosi sudah diterapkan: ${subscriptionError.message}`
+        : "");
       setBusinessLoading(false);
     }
 
@@ -809,6 +979,7 @@ export default function Home() {
       window.removeEventListener("focus", loadBusinesses);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       supabase.removeChannel(channel);
+      if (promotionChannel) supabase.removeChannel(promotionChannel);
     };
   }, [businessRefresh]);
 
@@ -823,7 +994,7 @@ export default function Home() {
         supabase.from("profiles").select("full_name, phone, address").eq("id", authUser.id).maybeSingle(),
         supabase
           .from("orders")
-          .select("id, order_number, created_at, total, status, order_items(id, business_id, product_id, business_name, product_name, unit_price, quantity)")
+          .select("id, order_number, created_at, total, status, payment_status, payment_proof_path, order_items(id, business_id, product_id, business_name, product_name, unit_price, quantity)")
           .order("created_at", { ascending: false }),
       ]);
     }).then((results) => {
@@ -997,8 +1168,8 @@ export default function Home() {
 
     setSubmittingOrder(true);
     setOrderNotice("");
-    setWhatsappLinks([]);
     let orderSaved = false;
+    let orderNumber = "";
     try {
       const { data, error } = await supabase.rpc("create_customer_order", {
         p_buyer_name: details.buyerName.trim(),
@@ -1017,40 +1188,82 @@ export default function Home() {
       });
       if (error) throw error;
       orderSaved = true;
+      orderNumber = data;
+      const { data: savedOrder, error: savedOrderError } = await supabase
+        .from("orders")
+        .select("id, order_number, total, payment_status, payment_proof_path")
+        .eq("order_number", orderNumber)
+        .single();
+      if (savedOrderError) throw savedOrderError;
+      setPaymentOrder(savedOrder);
       setCart([]);
       setPromoApplied(false);
       setPromoMessage("");
-      setActivePage("history");
+      setActivePage("payment");
       setAccountRefresh((current) => current + 1);
-      const byBusiness = new Map();
-      for (const entry of cartEntries) {
-        const group = byBusiness.get(entry.business.id) || { business: entry.business, items: [] };
-        group.items.push(entry);
-        byBusiness.set(entry.business.id, group);
-      }
-      const contactResults = await Promise.all([...byBusiness.values()].map(async (group) => {
-        const { data: phone, error: contactError } = await supabase.rpc("get_business_whatsapp", {
-          p_business_id: group.business.id,
-        });
-        if (contactError) throw contactError;
-        const digits = String(phone || "").replace(/\D/g, "");
-        const number = digits.startsWith("0") ? `62${digits.slice(1)}` : digits.startsWith("8") ? `62${digits}` : digits;
-        if (!number) return null;
-        const itemLines = group.items.map((entry) => `- ${entry.product.name} x${entry.quantity} (${formatCurrency(entry.product.price * entry.quantity)})`).join("\n");
-        const message = `Halo ${group.business.name}, saya ingin konfirmasi pre-order ${data}:\n${itemLines}\nPemesan: ${details.buyerName.trim()}\nWaktu: ${details.pickupTime === "later" ? "Sesuai catatan" : "Secepatnya"}\nCatatan: ${details.note.trim() || "-"}`;
-        return { businessName: group.business.name, href: `https://wa.me/${number}?text=${encodeURIComponent(message)}` };
-      }));
-      const readyLinks = contactResults.filter(Boolean);
-      setWhatsappLinks(readyLinks);
-      setOrderNotice(readyLinks.length
-        ? `Pre-order ${data} tersimpan. Lanjutkan konfirmasi ke UMKM melalui WhatsApp.`
-        : `Pesanan ${data} berhasil disimpan, tetapi nomor WhatsApp UMKM belum tersedia.`);
+      setOrderNotice("");
     } catch (error) {
       setOrderNotice(orderSaved
-        ? `Gagal membuat tautan WhatsApp. Pesanan sudah tersimpan: ${error.message}`
+        ? `Pesanan ${orderNumber} tersimpan, tetapi halaman pembayaran gagal disiapkan. Buka riwayat untuk melanjutkan. Detail: ${error.message}`
         : `Gagal menyimpan pesanan: ${error.message}`);
+      if (orderSaved) {
+        setActivePage("history");
+        setAccountRefresh((current) => current + 1);
+      }
     } finally {
       setSubmittingOrder(false);
+    }
+  }
+
+  async function submitPaymentProof(order, file) {
+    if (!authUser || !supabase) {
+      throw new Error("Masuk kembali ke akun sebelum mengirim bukti pembayaran.");
+    }
+
+    const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+    const extension = extensions[file.type];
+    if (!extension || file.size > 5 * 1024 * 1024) {
+      throw new Error("Pilih bukti JPG, PNG, atau WebP dengan ukuran maksimal 5 MB.");
+    }
+
+    setSubmittingPaymentProof(true);
+    try {
+      const proofBucket = "lokalink-payment-proofs";
+      if (order.payment_status === "rejected" && order.payment_proof_path) {
+        const { error: removeError } = await supabase.storage
+          .from(proofBucket)
+          .remove([order.payment_proof_path]);
+        if (removeError) throw removeError;
+      }
+
+      const proofPath = `${authUser.id}/${order.id}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await supabase.storage
+        .from(proofBucket)
+        .upload(proofPath, file, {
+          cacheControl: "3600",
+          contentType: file.type,
+          upsert: false,
+        });
+      if (uploadError) throw uploadError;
+
+      const { error: submitError } = await supabase.rpc("submit_customer_qris_payment_proof", {
+        p_order_id: order.id,
+        p_proof_path: proofPath,
+      });
+      if (submitError) {
+        const { error: cleanupError } = await supabase.storage.from(proofBucket).remove([proofPath]);
+        if (cleanupError) {
+          throw new Error(`${submitError.message} Bukti yang belum terkirim gagal dibersihkan: ${cleanupError.message}`);
+        }
+        throw submitError;
+      }
+
+      const updatedOrder = { ...order, payment_status: "pending_review", payment_proof_path: proofPath };
+      setPaymentOrder(updatedOrder);
+      setOrders((current) => current.map((item) => item.id === order.id ? { ...item, ...updatedOrder } : item));
+      setAccountRefresh((current) => current + 1);
+    } finally {
+      setSubmittingPaymentProof(false);
     }
   }
 
@@ -1069,22 +1282,22 @@ export default function Home() {
       <Sidebar activePage={activePage === "menu" || activePage === "category" ? "home" : activePage} setActivePage={(page) => { setActivePage(page); setActiveCategory(""); }} onLogin={() => setLoginOpen(true)} onLogout={signOut} user={authUser} onPortalHome={() => setPortalRole("landing")} />
       <main className="main-content">
         {accountError && <p className="order-notice error-notice" role="alert">{accountError}</p>}
-        {businessError && <p className="order-notice error-notice" role="alert">{businessError}</p>}
+        {businessError && <p className={`order-notice${businessError.startsWith("Katalog tetap tampil") ? " catalog-warning" : " error-notice"}`} role={businessError.startsWith("Katalog tetap tampil") ? "status" : "alert"}>{businessError}</p>}
         {activePage === "home" && <HomeView businessesToShow={visibleBusinesses} businessLoading={businessLoading} search={search} setSearch={setSearch} onCategory={setCategory} onOpen={openBusiness} onToggleSave={toggleSaved} savedIds={savedIds} onNavigate={setActivePage} orders={orders} />}
         {activePage === "menu" && activeBusiness && <MenuView business={activeBusiness} cart={cart} onAdd={(business, product) => addToCart(business, product)} />}
         {activePage === "menu" && !activeBusiness && <div className="page-view empty-card"><h2>UMKM tidak tersedia</h2><p>Usaha ini sudah tidak tersedia di katalog.</p></div>}
         {activePage === "category" && <CategoryView category={activeCategory} stores={visibleBusinesses} onOpen={openBusiness} onToggleSave={toggleSaved} savedIds={savedIds} />}
         {activePage === "compare" && <CompareView savedStores={savedStores} selectedIds={selectedIds} setSelectedIds={setSelectedIds} onOpen={openBusiness} />}
-        {activePage === "history" && <HistoryView orders={orders} loading={accountLoading} businesses={businesses} />}
+        {activePage === "history" && <HistoryView orders={orders} loading={accountLoading} businesses={businesses} onContinuePayment={(order) => { setPaymentOrder(order); setOrderNotice(""); setActivePage("payment"); }} />}
         {activePage === "profile" && authUser
           ? <ProfileView user={authUser} profile={profile} onChangeProfile={(field, value) => setProfile((current) => ({ ...current, [field]: value }))} onLogout={signOut} onSaveProfile={saveProfile} savedCount={savedIds.length} saveNotice={profileNotice} saving={savingProfile} />
           : activePage === "profile" && <div className="page-view empty-card"><h2>Masuk untuk melihat profil</h2><p>Daftar akun agar profil dan pesanan tersimpan secara pribadi.</p><button className="primary-button" type="button" onClick={() => setLoginOpen(true)}>Masuk / Daftar</button></div>}
         {activePage === "checkout" && <CheckoutView cartEntries={cartEntries} onBack={() => setActivePage("home")} onPlaceOrder={placeOrder} profile={profile} onChangeProfile={(field, value) => setProfile((current) => ({ ...current, [field]: value }))} fulfillment={fulfillment} promoApplied={promoApplied} submitting={submittingOrder} />}
+        {activePage === "payment" && paymentOrder && <PaymentView order={paymentOrder} onSubmitProof={submitPaymentProof} onBackToHistory={() => setActivePage("history")} submitting={submittingPaymentProof} />}
         {activePage === "owner-registration" && <OwnerRegistrationView user={authUser} profile={profile} onLogin={() => setLoginOpen(true)} onRegister={registerOwnerBusiness} saving={savingOwnerBusiness} notice={ownerNotice} error={ownerError} />}
         {orderNotice && <p className={`order-notice${orderNotice.startsWith("Gagal") ? " error-notice" : ""}`} role={orderNotice.startsWith("Gagal") ? "alert" : "status"}><span>{orderNotice}</span><button type="button" onClick={() => setOrderNotice("")}>Tutup</button></p>}
-        {whatsappLinks.length > 0 && <div className="preorder-whatsapp-links" aria-label="Konfirmasi pre-order melalui WhatsApp">{whatsappLinks.map((item) => <a className="primary-button" href={item.href} target="_blank" rel="noreferrer" key={item.businessName}>Konfirmasi ke {item.businessName} ↗</a>)}</div>}
       </main>
-      <CartPanel entries={cartEntries} onChangeQuantity={changeQuantity} fulfillment={fulfillment} setFulfillment={setFulfillment} promo={promo} setPromo={setPromo} promoApplied={promoApplied} setPromoApplied={setPromoApplied} promoMessage={promoMessage} setPromoMessage={setPromoMessage} subtotal={subtotal} activePage={activePage} savedStores={savedStores} comparedStores={savedStores.filter((business) => selectedIds.includes(business.id))} onClearSaved={() => { setSavedIds([]); setSelectedIds([]); }} onLogin={() => authUser ? setActivePage("profile") : setLoginOpen(true)} onSaveProfile={saveProfile} filters={filters} setFilters={setFilters} onCheckout={beginCheckout} user={authUser} orders={orders} profile={profile} submittingOrder={submittingOrder} />
+      <CartPanel entries={cartEntries} onChangeQuantity={changeQuantity} fulfillment={fulfillment} setFulfillment={setFulfillment} promo={promo} setPromo={setPromo} promoApplied={promoApplied} setPromoApplied={setPromoApplied} promoMessage={promoMessage} setPromoMessage={setPromoMessage} subtotal={subtotal} activePage={activePage} savedStores={savedStores} comparedStores={savedStores.filter((business) => selectedIds.includes(business.id))} onClearSaved={() => { setSavedIds([]); setSelectedIds([]); }} onLogin={() => authUser ? setActivePage("profile") : setLoginOpen(true)} onSaveProfile={saveProfile} filters={filters} setFilters={setFilters} onCheckout={beginCheckout} user={authUser} orders={orders} profile={profile} submittingOrder={submittingOrder} paymentOrder={paymentOrder} />
       {loginOpen && <LoginDialog onClose={() => { setLoginOpen(false); setPendingCheckout(false); }} onAuthenticated={handleAuthenticated} />}
     </div>
   );

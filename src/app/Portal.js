@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { getMenuImageUrl, registerOwnerBusinessWithMenuImage } from "@/lib/owner-business";
@@ -9,6 +10,13 @@ const money = (value) => new Intl.NumberFormat("id-ID", {
   currency: "IDR",
   maximumFractionDigits: 0,
 }).format(value || 0);
+
+const paymentStatusLabels = {
+  awaiting_payment: "Menunggu pembayaran",
+  pending_review: "Menunggu verifikasi",
+  paid: "Lunas",
+  rejected: "Bukti perlu diperbaiki",
+};
 
 const demoOrders = [
   { id: "demo-1", order_number: "LL-DEMO-1024", buyer_name: "Nadia Putri", phone: "0812 3456 7890", address: "Jl. Melati No. 8", fulfillment: "Antar", total: 42000, status: "Dipesan", created_at: new Date().toISOString(), items: [{ product_name: "Paket Geprek", quantity: 2, unit_price: 19000 }] },
@@ -23,15 +31,20 @@ const DEMO_PRODUCTS = [
   { id: "dp-3", name: "Es Teh Jumbo", price: 6000 },
 ];
 
+const subscriptionPlans = [
+  { id: "boost_10k", price: 10000, name: "Promosi Pilihan", productLimit: 1, benefit: "1 produk pilihan diprioritaskan di rekomendasi." },
+  { id: "boost_25k", price: 25000, name: "Promosi Maksimal", productLimit: 3, benefit: "Hingga 3 produk mendapat prioritas rekomendasi lebih tinggi." },
+];
+
 function LogoMark() {
-  return <span className="portal-logo-mark" aria-hidden="true">L</span>;
+  return <Image className="portal-logo-image" src="/lokalink-logo.png" alt="LokaLink" width={1837} height={1282} unoptimized />;
 }
 
 function PortalHeader({ onBack, user, onSignOut }) {
   return (
     <header className="portal-header">
       <button className="portal-brand" type="button" onClick={onBack} aria-label="Kembali ke LokaLink">
-        <LogoMark /><span>LokaLink</span>
+        <LogoMark />
       </button>
       <div className="portal-header-actions">
         {user && <span className="portal-user-email">{user.email}</span>}
@@ -52,7 +65,10 @@ function Landing({ onSelect, onCustomer }) {
             <span className="portal-kicker"><span /> EKOSISTEM LOKAL, SATU GENGGAMAN</span>
             <h1>Yang dekat,<br /><em>jadi lebih berarti.</em></h1>
             <p>Temukan UMKM sekitar, pesan langsung, dan tumbuh bersama komunitas lokal di LokaLink.</p>
-            <button className="portal-primary-button" type="button" onClick={onCustomer}>Jelajahi sebagai pelanggan <span aria-hidden="true">→</span></button>
+            <div className="portal-hero-actions">
+              <button className="portal-primary-button" type="button" onClick={onCustomer}>Jelajahi sebagai pelanggan <span aria-hidden="true">→</span></button>
+              <button className="portal-secondary-button" type="button" onClick={() => onSelect("owner")}>Daftar UMKM</button>
+            </div>
             <div className="portal-social-proof"><span className="portal-avatar-stack"><i>U</i><i>W</i><i>K</i></span><span><strong>Belanja dekat, dampaknya nyata.</strong><small>Dukung usaha lokal di sekitar kamu</small></span></div>
           </div>
           <div className="portal-hero-art" aria-label="Ilustrasi belanja produk lokal">
@@ -66,11 +82,11 @@ function Landing({ onSelect, onCustomer }) {
           <div className="portal-section-heading"><div><span className="portal-kicker">MULAI DARI SINI</span><h2>Satu platform, banyak peluang.</h2></div><p>Pilih peranmu untuk masuk ke pengalaman LokaLink.</p></div>
           <div className="portal-role-grid">
             <button className="portal-role-card" type="button" onClick={onCustomer}><span className="portal-role-icon role-customer">⌕</span><span className="portal-role-copy"><strong>Pelanggan</strong><small>Temukan menu lokal dan pesan pre-order langsung.</small></span><span className="portal-role-arrow">↗</span></button>
-            <button className="portal-role-card" type="button" onClick={() => onSelect("owner")}><span className="portal-role-icon role-owner">▤</span><span className="portal-role-copy"><strong>Pemilik UMKM</strong><small>Kelola menu, pantau penjualan, dan pesanan.</small></span><span className="portal-role-arrow">↗</span></button>
+            <button className="portal-role-card" type="button" onClick={() => onSelect("owner")}><span className="portal-role-icon role-owner">▤</span><span className="portal-role-copy"><strong>Daftar UMKM</strong><small>Daftarkan nama toko, daerah, serta daftar menu dan harganya.</small></span><span className="portal-role-arrow">↗</span></button>
             <button className="portal-role-card" type="button" onClick={() => onSelect("driver")}><span className="portal-role-icon role-driver">➜</span><span className="portal-role-copy"><strong>Pengantar</strong><small>Ambil order sekitar dan antar dengan mudah.</small></span><span className="portal-role-arrow">↗</span></button>
           </div>
         </section>
-        <footer className="portal-footer"><span><LogoMark /> LokaLink</span><span>Merayakan usaha lokal, setiap hari.</span><span>© 2026 LokaLink</span></footer>
+        <footer className="portal-footer"><span><LogoMark /></span><span>Merayakan usaha lokal, setiap hari.</span><span>© 2026 LokaLink</span></footer>
       </main>
     </div>
   );
@@ -142,6 +158,7 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
   const [driver, setDriver] = useState(null);
   const [orders, setOrders] = useState([]);
   const [products, setProducts] = useState([]);
+  const [subscriptions, setSubscriptions] = useState([]);
   const [loading, setLoading] = useState(Boolean(user));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -149,12 +166,13 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
   const [newProductName, setNewProductName] = useState("");
   const [newProductPrice, setNewProductPrice] = useState("");
   const [businessImageFile, setBusinessImageFile] = useState(null);
-  const [businessForm, setBusinessForm] = useState({ name: "", category: "Makanan", address: "", phone: "", product: "", price: "" });
+  const [businessForm, setBusinessForm] = useState({ name: "", category: "Makanan", address: "", phone: "", products: [{ name: "", price: "" }] });
   const [driverForm, setDriverForm] = useState({ name: user?.user_metadata?.full_name || "", phone: "", vehicle: "Motor" });
   const [saving, setSaving] = useState(false);
   const [demoMenu, setDemoMenu] = useState(DEMO_PRODUCTS);
   const [demoOwnerOrders, setDemoOwnerOrders] = useState(demoOrders);
   const [demoDeliveryOrders, setDemoDeliveryOrders] = useState(demoOrders);
+  const [demoSubscriptions, setDemoSubscriptions] = useState([]);
   const [demoAvailable, setDemoAvailable] = useState(true);
 
   const loadData = useCallback(async () => {
@@ -165,17 +183,18 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
       if (role === "owner") {
         const { data: owners, error: ownerError } = await supabase
           .from("business_owners")
-          .select("business_id, businesses(id, name, category, address, starting_price, products(id, name, price, image_path))")
+          .select("business_id, businesses(id, name, category, address, starting_price, products(id, name, price, image_path), business_subscriptions(id, plan_id, price_amount, promoted_product_ids, status, requested_at, starts_at, expires_at))")
           .eq("user_id", user.id);
         if (ownerError) throw ownerError;
         const businesses = (owners || []).map((row) => row.businesses).filter(Boolean);
         setBusiness(businesses[0] || null);
         setProducts(businesses[0]?.products || []);
+        setSubscriptions(businesses[0]?.business_subscriptions || []);
         if (businesses.length) {
           const businessIds = businesses.map((item) => item.id);
           const { data: items, error: itemsError } = await supabase
             .from("order_items")
-            .select("order_id, business_id, product_name, quantity, unit_price, orders!inner(id, order_number, buyer_name, phone, address, fulfillment, total, status, delivery_status, created_at)")
+            .select("order_id, business_id, product_name, quantity, unit_price, orders!inner(id, order_number, buyer_name, phone, address, fulfillment, total, status, payment_method, payment_status, delivery_status, created_at)")
             .in("business_id", businessIds)
             .order("created_at", { referencedTable: "orders", ascending: false });
           if (itemsError) throw itemsError;
@@ -262,7 +281,10 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
         address: businessForm.address,
         ownerName: user.user_metadata?.full_name || businessForm.name,
         phone: businessForm.phone,
-        products: [{ name: businessForm.product.trim(), price: Number(businessForm.price) }],
+        products: businessForm.products.map((product) => ({
+          name: product.name.trim(),
+          price: Number(product.price),
+        })),
       }, businessImageFile);
       setBusinessImageFile(null);
       setNotice("UMKM disetujui otomatis dan langsung tampil di katalog pelanggan.");
@@ -312,6 +334,35 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
       setNewProductName("");
       setNewProductPrice("");
       setNotice("Menu berhasil ditambahkan ke katalog.");
+      setRefresh((value) => value + 1);
+    });
+  }
+
+  async function requestSubscription(planId, productIds) {
+    const plan = subscriptionPlans.find((item) => item.id === planId);
+    if (!plan) throw new Error("Paket langganan tidak ditemukan.");
+    if (demo) {
+      setDemoSubscriptions([{
+        id: `demo-subscription-${Date.now()}`,
+        plan_id: plan.id,
+        price_amount: plan.price,
+        promoted_product_ids: productIds,
+        status: "pending",
+        requested_at: new Date().toISOString(),
+      }]);
+      setNotice("Permintaan demo tercatat. Paket belum aktif sampai pembayaran diverifikasi.");
+      return;
+    }
+
+    await withSaving(async () => {
+      const { error: insertError } = await supabase.from("business_subscriptions").insert({
+        business_id: business.id,
+        plan_id: plan.id,
+        price_amount: plan.price,
+        promoted_product_ids: productIds,
+      });
+      if (insertError) throw insertError;
+      setNotice("Permintaan paket tercatat. Promosi aktif setelah pembayaran diverifikasi tim LokaLink.");
       setRefresh((value) => value + 1);
     });
   }
@@ -368,6 +419,7 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
   const roleName = role === "owner" ? "Pemilik UMKM" : "Pengantar";
   const effectiveProducts = demo ? demoMenu : products;
   const effectiveOrders = demo ? (role === "owner" ? demoOwnerOrders : demoDeliveryOrders) : orders;
+  const effectiveSubscriptions = demo ? demoSubscriptions : subscriptions;
   const activeDriverOrders = effectiveOrders.filter((order) => role === "driver" && order.status === "Siap diambil" && (demo ? order.delivery_driver_id === "demo-driver" : order.delivery_driver_id === user?.id));
   const availableDriverOrders = effectiveOrders.filter((order) => role === "driver" && order.status === "Siap diambil" && !order.delivery_driver_id);
 
@@ -380,13 +432,13 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
         {notice && <p className="portal-notice" role="status">{notice}</p>}
         {error && <p className="portal-notice portal-error" role="alert">{error}</p>}
         {authError && <p className="portal-notice portal-error" role="alert">{authError}</p>}
-        {!demo && !user && <section className="portal-auth-layout"><div className="portal-auth-aside"><span className="portal-auth-icon">{role === "owner" ? "▤" : "➜"}</span><h2>Kelola aktivitas lokalmu dengan lebih mudah.</h2><p>Masuk dengan akun LokaLink atau daftar menggunakan email aktif. Demo dapat dicoba tanpa akun.</p><button className="portal-demo-button" type="button" onClick={() => setDemo(true)}>Coba dashboard demo <span>→</span></button></div><SignInForm role={role} onAuthenticated={onAuthenticated} /></section>}
-        {demo && role === "owner" && <OwnerDashboard demo business={{ name: "Ayam Geprek Arnold", category: "Makanan", address: "Jl. Mawar No. 12" }} products={effectiveProducts} orders={effectiveOrders} metrics={ownerMetrics} saving={saving} onAddProduct={addProduct} productName={newProductName} setProductName={setNewProductName} productPrice={newProductPrice} setProductPrice={setNewProductPrice} onChangeStatus={changeOrderStatus} />}
+        {!demo && !user && <section className="portal-auth-layout"><div className="portal-auth-aside"><span className="portal-auth-icon">{role === "owner" ? "▤" : "➜"}</span><h2>{role === "owner" ? "Daftarkan usaha lokalmu." : "Kelola aktivitas lokalmu dengan lebih mudah."}</h2><p>{role === "owner" ? "Masuk atau buat akun, lalu isi nama toko, daerah usaha, serta daftar menu dan harganya." : "Masuk dengan akun LokaLink atau daftar menggunakan email aktif. Demo dapat dicoba tanpa akun."}</p><button className="portal-demo-button" type="button" onClick={() => setDemo(true)}>Coba dashboard demo <span>→</span></button></div><SignInForm role={role} onAuthenticated={onAuthenticated} /></section>}
+        {demo && role === "owner" && <OwnerDashboard demo business={{ name: "Ayam Geprek Arnold", category: "Makanan", address: "Jl. Mawar No. 12" }} products={effectiveProducts} orders={effectiveOrders} metrics={ownerMetrics} subscriptions={effectiveSubscriptions} saving={saving} onAddProduct={addProduct} productName={newProductName} setProductName={setNewProductName} productPrice={newProductPrice} setProductPrice={setNewProductPrice} onRequestSubscription={requestSubscription} onChangeStatus={changeOrderStatus} />}
         {demo && role === "driver" && <DriverDashboard demo driver={{ full_name: "Budi Santoso", vehicle: "Motor", is_available: demoAvailable }} orders={effectiveOrders} activeOrders={activeDriverOrders} availableOrders={availableDriverOrders} saving={saving} onClaim={claimOrder} onComplete={completeOrder} onToggleAvailability={() => setDemoAvailable((value) => !value)} />}
         {!demo && user && loading && <div className="portal-loading">Menyiapkan dashboard kamu…</div>}
         {!demo && user && !loading && role === "owner" && !business && <BusinessRegistrationForm form={businessForm} setForm={setBusinessForm} imageFile={businessImageFile} setImageFile={setBusinessImageFile} saving={saving} onSubmit={registerBusiness} />}
         {!demo && user && !loading && role === "driver" && !driver && <DriverRegistrationForm form={driverForm} setForm={setDriverForm} saving={saving} onSubmit={registerDriver} />}
-        {!demo && user && !loading && role === "owner" && business && <OwnerDashboard business={business} products={effectiveProducts} orders={effectiveOrders} metrics={ownerMetrics} saving={saving} onAddProduct={addProduct} productName={newProductName} setProductName={setNewProductName} productPrice={newProductPrice} setProductPrice={setNewProductPrice} onChangeStatus={changeOrderStatus} />}
+        {!demo && user && !loading && role === "owner" && business && <OwnerDashboard business={business} products={effectiveProducts} orders={effectiveOrders} metrics={ownerMetrics} subscriptions={effectiveSubscriptions} saving={saving} onAddProduct={addProduct} productName={newProductName} setProductName={setNewProductName} productPrice={newProductPrice} setProductPrice={setNewProductPrice} onRequestSubscription={requestSubscription} onChangeStatus={changeOrderStatus} />}
         {!demo && user && !loading && role === "driver" && driver && <DriverDashboard driver={driver} orders={effectiveOrders} activeOrders={activeDriverOrders} availableOrders={availableDriverOrders} saving={saving} onClaim={claimOrder} onComplete={completeOrder} onToggleAvailability={toggleAvailability} />}
         <footer className="portal-dashboard-footer"><span>Butuh bantuan? <a href="mailto:bantuan@lokalink.id">Hubungi tim LokaLink</a></span><button type="button" onClick={onBack}>Ganti peran</button></footer>
       </main>
@@ -398,17 +450,34 @@ function BusinessRegistrationForm({ form, setForm, imageFile, setImageFile, savi
   function update(field, value) {
     setForm((current) => ({ ...current, [field]: value }));
   }
+  function updateProduct(index, field, value) {
+    setForm((current) => ({
+      ...current,
+      products: current.products.map((product, productIndex) =>
+        productIndex === index ? { ...product, [field]: value } : product,
+      ),
+    }));
+  }
   return (
-    <section className="portal-registration-card"><div className="portal-card-heading"><span className="portal-kicker">LANGKAH PERTAMA</span><h2>Daftarkan usaha lokalmu</h2><p>Lengkapi profil singkat. Kamu bisa menambah menu lainnya setelah dashboard siap.</p></div>
+    <section className="portal-registration-card"><div className="portal-card-heading"><span className="portal-kicker">GABUNG DI LOKALINK</span><h2>Daftarkan UMKM kamu</h2><p>Isi nama toko, lokasi usaha, dan semua menu atau layanan yang ingin ditampilkan.</p></div>
       <form className="portal-form-grid" onSubmit={onSubmit}>
-        <label>Nama usaha<input maxLength={120} value={form.name} onChange={(event) => update("name", event.target.value)} required /></label>
+        <label>Nama toko<input maxLength={120} value={form.name} onChange={(event) => update("name", event.target.value)} required /></label>
         <label>Kategori<select value={form.category} onChange={(event) => update("category", event.target.value)}>{["Makanan", "Minuman", "Laundry", "Bengkel", "Cetak"].map((item) => <option key={item}>{item}</option>)}</select></label>
-        <label>Lokasi / alamat usaha<input maxLength={500} placeholder="Alamat lengkap atau patokan lokasi" value={form.address} onChange={(event) => update("address", event.target.value)} required /></label>
+        <label>Daerah / alamat usaha<input maxLength={500} placeholder="Contoh: Kecamatan Sukajadi, Bandung" value={form.address} onChange={(event) => update("address", event.target.value)} required /></label>
         <label>Nomor WhatsApp<input type="tel" maxLength={40} value={form.phone} onChange={(event) => update("phone", event.target.value)} required /></label>
-        <label>Menu / layanan pertama<input maxLength={120} value={form.product} onChange={(event) => update("product", event.target.value)} required /></label>
-        <label>Harga (Rp)<input type="number" min="0" max="2147483647" step="1" value={form.price} onChange={(event) => update("price", event.target.value)} required /></label>
+        <div className="portal-registration-products">
+          <div className="portal-registration-products-heading"><div><strong>Menu atau layanan</strong><small>Tambahkan nama dan harga setiap item.</small></div><span>{form.products.length}/30</span></div>
+          {form.products.map((product, index) => (
+            <div className="portal-registration-product-row" key={index}>
+              <label>Nama menu<input maxLength={120} placeholder="Contoh: Nasi ayam geprek" value={product.name} onChange={(event) => updateProduct(index, "name", event.target.value)} required /></label>
+              <label>Harga (Rp)<input type="number" min="0" max="2147483647" step="1" placeholder="15000" value={product.price} onChange={(event) => updateProduct(index, "price", event.target.value)} required /></label>
+              {form.products.length > 1 && <button className="portal-secondary-button portal-remove-registration-product" type="button" aria-label={`Hapus menu ${index + 1}`} onClick={() => setForm((current) => ({ ...current, products: current.products.filter((_, productIndex) => productIndex !== index) }))}>Hapus</button>}
+            </div>
+          ))}
+          <button className="portal-secondary-button portal-add-registration-product" type="button" disabled={form.products.length >= 30} onClick={() => setForm((current) => ({ ...current, products: [...current.products, { name: "", price: "" }] }))}>＋ Tambah menu</button>
+        </div>
         <label className="portal-upload-field">Foto menu<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setImageFile(event.target.files?.[0] || null)} required /><small>JPG, PNG, atau WebP · maksimal 5 MB</small>{imageFile && <span className="portal-file-name">{imageFile.name}</span>}</label>
-        <button className="portal-primary-button" type="submit" disabled={saving}>{saving ? "Mendaftarkan…" : "Daftarkan usaha"}</button>
+        <button className="portal-primary-button" type="submit" disabled={saving}>{saving ? "Mendaftarkan…" : "Kirim pendaftaran UMKM"}</button>
       </form>
     </section>
   );
@@ -430,20 +499,89 @@ function DriverRegistrationForm({ form, setForm, saving, onSubmit }) {
   );
 }
 
-function OwnerDashboard({ demo = false, business, products, orders, metrics, saving, onAddProduct, productName, setProductName, productPrice, setProductPrice, onChangeStatus }) {
+function OwnerDashboard({ demo = false, business, products, orders, metrics, subscriptions, saving, onAddProduct, productName, setProductName, productPrice, setProductPrice, onRequestSubscription, onChangeStatus }) {
   const revenue = orders.reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
   const average = orders.length ? Math.round(revenue / orders.length) : 0;
   return (
     <div className="portal-owner-layout">
       <section className="portal-store-banner"><div className="portal-store-avatar">✦</div><div><span>{business.category || "UMKM"} · TOKO AKTIF</span><h2>{business.name}</h2><p>{business.address || "Alamat toko belum ditambahkan"}</p></div><button className="portal-secondary-button" type="button" onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" })}>Kelola menu ↓</button></section>
       <div className="portal-metric-grid"><Metric label="Pendapatan" value={money(revenue)} icon="↗" hint="Akumulasi dari pesanan" /><Metric label="Pesanan masuk" value={orders.length} icon="▣" hint="Semua waktu" /><Metric label="Perlu diproses" value={metrics.activeOrders.length} icon="◷" hint="Pesanan aktif" /><Metric label="Rata-rata transaksi" value={money(average)} icon="◉" hint="Per pesanan" /></div>
+      <SubscriptionPlans demo={demo} products={products} subscriptions={subscriptions} saving={saving} onRequestSubscription={onRequestSubscription} />
       <div className="portal-owner-grid">
         <section className="portal-card portal-chart-card"><div className="portal-card-heading"><div><span className="portal-kicker">PERFORMA TOKO</span><h2>Ringkasan penjualan</h2></div><span className="portal-chart-label">7 hari terakhir</span></div><div className="portal-chart"><div className="portal-chart-guides"><span>Rp  maks.</span><span>Rp  0</span></div><div className="portal-chart-bars">{metrics.weekly.map((day) => <div className="portal-chart-column" key={day.label}><span className="portal-chart-tooltip">{money(day.amount)}</span><i style={{ height: `${day.height}%` }} /><small>{day.label}</small></div>)}</div></div></section>
         <section className="portal-card portal-pending-card"><div className="portal-card-heading"><div><span className="portal-kicker">PERLU TINDAKAN</span><h2>Pesanan baru</h2></div><span className="portal-count-badge">{metrics.activeOrders.length}</span></div>{metrics.activeOrders.slice(0, 3).map((order) => <div className="portal-pending-row" key={order.id}><span className="portal-pending-dot" /><div><strong>{order.buyer_name}</strong><small>{order.order_number} · {order.items.length} item</small></div><b>{money(order.revenue ?? order.total)}</b></div>)}{metrics.activeOrders.length === 0 && <p className="portal-empty">Belum ada pesanan aktif. Pesanan pre-order akan muncul di sini.</p>}</section>
       </div>
       <section className="portal-card portal-menu-card"><div className="portal-card-heading"><div><span className="portal-kicker">KATALOG TOKO</span><h2>Menu & layanan</h2><p>Atur daftar produk yang tampil di katalog pelanggan.</p></div><span className="portal-count-badge">{products.length} item</span></div><div className="portal-product-list">{products.map((product) => { const imageUrl = getMenuImageUrl(product.image_path); return <div className="portal-product-row" key={product.id}><span className="portal-product-thumb" style={imageUrl ? { backgroundImage: `url("${imageUrl}")` } : undefined}>{imageUrl ? "" : "✦"}</span><strong>{product.name}</strong><span>{money(product.price)}</span><span className="portal-product-active">Tersedia</span></div>; })}</div><form className="portal-add-product" onSubmit={onAddProduct}><label>Nama menu<input maxLength={120} placeholder="Contoh: Es Teh Jumbo" value={productName} onChange={(event) => setProductName(event.target.value)} required /></label><label>Harga<input type="number" min="0" step="1" placeholder="10000" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} required /></label><button className="portal-primary-button" type="submit" disabled={saving}>＋ Tambah menu</button></form></section>
-      <section className="portal-card portal-orders-card"><div className="portal-card-heading"><div><span className="portal-kicker">PESANAN PRE-ORDER</span><h2>Pesanan pelanggan</h2><p>Perbarui status agar pelanggan dan pengantar mendapat informasi terbaru.</p></div></div><div className="portal-orders-table"><div className="portal-orders-head"><span>PELANGGAN</span><span>PESANAN</span><span>RINGKASAN</span><span>STATUS</span><span>TINDAKAN</span></div>{orders.map((order) => <div className="portal-orders-row" key={order.id}><div><strong>{order.buyer_name}</strong><small>{order.phone}</small></div><div><strong>{order.order_number}</strong><small>{new Date(order.created_at).toLocaleDateString("id-ID")}</small></div><div><strong>{money(order.revenue ?? order.total)}</strong><small>{order.items.map((item) => `${item.product_name} × ${item.quantity}`).join(", ")}</small></div><span className={`portal-status status-${order.status === "Selesai" ? "done" : order.status === "Dibatalkan" ? "cancelled" : "progress"}`}>{order.status}</span><div className="portal-order-actions">{order.status === "Dipesan" && <button type="button" onClick={() => onChangeStatus(order.id, "Diproses")} disabled={saving}>Terima</button>}{order.status === "Diproses" && <button type="button" onClick={() => onChangeStatus(order.id, "Siap diambil")} disabled={saving}>Siapkan</button>}{order.status === "Siap diambil" && order.fulfillment === "Antar" && <span>Menunggu kurir</span>}</div></div>)}{orders.length === 0 && <p className="portal-empty">Pesanan yang masuk akan ditampilkan di sini.</p>}</div></section>
+      <section className="portal-card portal-orders-card"><div className="portal-card-heading"><div><span className="portal-kicker">PESANAN PRE-ORDER</span><h2>Pesanan pelanggan</h2><p>Pesanan QRIS hanya dapat diproses setelah pembayaran diverifikasi.</p></div></div><div className="portal-orders-table"><div className="portal-orders-head"><span>PELANGGAN</span><span>PESANAN</span><span>RINGKASAN</span><span>STATUS</span><span>TINDAKAN</span></div>{orders.map((order) => {
+        const paymentBlocked = order.payment_method === "QRIS" && order.payment_status !== "paid";
+        const paymentStatus = paymentStatusLabels[order.payment_status] || "Pembayaran belum lunas";
+        return <div className="portal-orders-row" key={order.id}><div><strong>{order.buyer_name}</strong><small>{order.phone}</small></div><div><strong>{order.order_number}</strong><small>{new Date(order.created_at).toLocaleDateString("id-ID")}</small></div><div><strong>{money(order.revenue ?? order.total)}</strong><small>{order.items.map((item) => `${item.product_name} × ${item.quantity}`).join(", ")}</small></div><div className="portal-order-status"><span className={`portal-status status-${order.status === "Selesai" ? "done" : order.status === "Dibatalkan" ? "cancelled" : "progress"}`}>{order.status}</span>{order.payment_method === "QRIS" && <span className={`portal-payment-status payment-${order.payment_status}`}>{paymentStatus}</span>}</div><div className="portal-order-actions">{paymentBlocked ? <span>{paymentStatus}</span> : <>{order.status === "Dipesan" && <button type="button" onClick={() => onChangeStatus(order.id, "Diproses")} disabled={saving}>Terima</button>}{order.status === "Diproses" && <button type="button" onClick={() => onChangeStatus(order.id, "Siap diambil")} disabled={saving}>Siapkan</button>}{order.status === "Siap diambil" && order.fulfillment === "Antar" && <span>Menunggu kurir</span>}</>}</div></div>;
+      })}{orders.length === 0 && <p className="portal-empty">Pesanan yang masuk akan ditampilkan di sini.</p>}</div></section>
     </div>
+  );
+}
+
+function SubscriptionPlans({ demo, products, subscriptions, saving, onRequestSubscription }) {
+  const [selectedProductIds, setSelectedProductIds] = useState([]);
+  const now = Date.now();
+  const activeSubscription = subscriptions.find((subscription) =>
+    subscription.status === "active"
+    && subscription.starts_at
+    && subscription.expires_at
+    && new Date(subscription.starts_at).getTime() <= now
+    && new Date(subscription.expires_at).getTime() > now,
+  );
+  const pendingSubscription = subscriptions.find((subscription) => subscription.status === "pending");
+  const activePlan = subscriptionPlans.find((plan) => plan.id === activeSubscription?.plan_id);
+  const pendingPlan = subscriptionPlans.find((plan) => plan.id === pendingSubscription?.plan_id);
+  const selectedProducts = products.filter((product) => selectedProductIds.includes(product.id));
+
+  function toggleProduct(productId) {
+    setSelectedProductIds((current) => current.includes(productId)
+      ? current.filter((id) => id !== productId)
+      : current.length < 3 ? [...current, productId] : current);
+  }
+
+  return (
+    <section className="portal-card portal-subscription-card">
+      <div className="portal-card-heading">
+        <div><span className="portal-kicker">LANGGANAN PROMOSI</span><h2>Tingkatkan jangkauan menu</h2><p>Pilih produk yang ingin ditampilkan lebih menonjol di rekomendasi pelanggan.</p></div>
+      </div>
+      {activeSubscription && <p className="portal-subscription-status" role="status">Paket {activePlan?.name || "promosi"} aktif sampai {new Date(activeSubscription.expires_at).toLocaleDateString("id-ID")}.</p>}
+      {pendingSubscription && <p className="portal-subscription-status is-pending" role="status">Permintaan {pendingPlan?.name || "langganan"} menunggu verifikasi. Produk belum dipromosikan sampai paket diaktifkan.</p>}
+      {!activeSubscription && !pendingSubscription && <p className="portal-subscription-status is-pending">Paket berlaku satu bulan dan baru aktif setelah pembayaran diverifikasi tim LokaLink.</p>}
+      <fieldset className="portal-promotion-products" disabled={Boolean(activeSubscription || pendingSubscription || saving)}>
+        <legend>Pilih hingga 3 produk</legend>
+        {products.map((product) => (
+          <label key={product.id}>
+            <input type="checkbox" checked={selectedProductIds.includes(product.id)} onChange={() => toggleProduct(product.id)} />
+            <span>{product.name}</span><small>{money(product.price)}</small>
+          </label>
+        ))}
+        {products.length === 0 && <p className="portal-empty">Tambahkan menu terlebih dahulu untuk mengajukan promosi.</p>}
+      </fieldset>
+      <div className="portal-subscription-plans">
+        {subscriptionPlans.map((plan) => {
+          const validSelection = plan.id === "boost_10k"
+            ? selectedProductIds.length === 1
+            : selectedProductIds.length >= 1 && selectedProductIds.length <= 3;
+          const locked = Boolean(activeSubscription || pendingSubscription || saving);
+          const label = activeSubscription ? "Langganan aktif" : pendingSubscription ? "Menunggu verifikasi" : "Ajukan paket";
+          return (
+            <article className={`portal-plan-card${plan.id === "boost_25k" ? " is-highlighted" : ""}`} key={plan.id}>
+              <span className="portal-kicker">{plan.name.toUpperCase()}</span>
+              <strong>{money(plan.price)}<small> / bulan</small></strong>
+              <p>{plan.benefit}</p>
+              {plan.id === "boost_10k" && <small className="portal-plan-requirement">Pilih tepat 1 produk.</small>}
+              <button className="portal-primary-button" type="button" disabled={locked || !validSelection} onClick={() => onRequestSubscription(plan.id, selectedProductIds)}>{saving ? "Mengirim…" : label}</button>
+            </article>
+          );
+        })}
+      </div>
+      <p className="portal-subscription-footnote">
+        {demo ? "Mode demo: permintaan hanya tersimpan sementara di browser." : "Penagihan belum otomatis. Biaya transaksi Rp1.000 juga belum dipotong karena payment gateway belum aktif."}
+      </p>
+    </section>
   );
 }
 
