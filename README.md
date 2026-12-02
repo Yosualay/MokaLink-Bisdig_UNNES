@@ -79,20 +79,31 @@ Jika bukti tidak valid, set `payment_status` ke `rejected` dengan kondisi
 mengunggah bukti pengganti. Jangan menandai pembayaran lunas hanya berdasarkan
 unggahan bukti; tindakan verifikasi manual ini hanya untuk admin tepercaya.
 
-Pemilik dapat mengajukan promosi produk melalui paket Rp10.000 atau Rp25.000
-per bulan. Terapkan migration `20261130193000_owner_promotion_subscriptions.sql`
-untuk menyimpan permintaan langganan. Permintaan berstatus `pending` dan belum
-memengaruhi rekomendasi sampai pembayaran dikonfirmasi dan status diubah menjadi
-`active` oleh admin. Contoh aktivasi satu bulan setelah konfirmasi:
+Dashboard menawarkan satu paket langganan: **Freemium**, gratis tanpa masa
+kedaluwarsa. Setelah diaktifkan, paket ini membuka dashboard lengkap, memberi
+prioritas rekomendasi pelanggan, dan menampilkan banner berlabel Freemium pada
+daftar UMKM. Pada mode demo, aktivasi tersimpan lokal di browser dan dibagikan
+antar-tab. Paket promosi berbayar lama tidak lagi ditawarkan di UI; data lama
+tetap didukung. Terapkan
+`20261130193000_owner_promotion_subscriptions.sql` lalu
+`20261203120000_freemium_and_tiered_admin_fees.sql`; aktivasi Freemium dilakukan
+melalui RPC yang memeriksa kepemilikan toko.
 
-```sql
-update public.business_subscriptions
-set status = 'active',
-    starts_at = now(),
-    expires_at = now() + interval '1 month'
-where id = '<subscription-id>'::uuid
-  and status = 'pending';
-```
+Biaya admin ditambahkan ke tagihan pelanggan, bukan dipotong dari pendapatan
+penjual. Tarif berlaku pada subtotal makanan dan minuman sebelum diskon, tidak
+termasuk ongkir:
 
-Biaya platform Rp1.000 per transaksi belum dipotong atau ditagih. Integrasikan payment gateway sebelum biaya tersebut diterapkan agar biaya hanya
-dibebankan pada transaksi yang benar-benar berhasil.
+| Subtotal makanan/minuman | Tarif |
+| --- | ---: |
+| Sampai dengan Rp50.000 | 8% |
+| Rp50.001–Rp100.000 | 6% |
+| Rp100.001–Rp200.000 | 4% |
+| Di atas Rp200.000 | 3% |
+
+Kategori laundry, bengkel, dan cetak tidak dikenai biaya admin. Total QRIS
+menggunakan tarif yang dihitung ulang di database saat pesanan dibuat. Mode
+demo menampilkan perhitungan yang sama, tetapi tidak memproses atau menagih
+pembayaran sungguhan.
+
+Jangan mengaktifkan Freemium dengan insert langsung; gunakan tombol di dashboard
+agar RPC memverifikasi kepemilikan UMKM.

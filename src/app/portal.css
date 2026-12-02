@@ -1171,6 +1171,16 @@
   margin-bottom: 14px;
 }
 
+.portal-subscription-heading {
+  justify-content: center;
+  margin-bottom: 18px;
+  text-align: center;
+}
+
+.portal-subscription-heading > div {
+  max-width: 620px;
+}
+
 .portal-subscription-status {
   margin: 0 0 12px;
   padding: 10px 12px;
@@ -1188,64 +1198,6 @@
   color: #80652f;
 }
 
-.portal-promotion-products {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 7px;
-  margin: 0 0 14px;
-  padding: 0;
-  border: 0;
-}
-
-.portal-promotion-products legend {
-  margin-bottom: 8px;
-  color: #6d5b75;
-  font-size: 10px;
-  font-weight: 650;
-}
-
-.portal-promotion-products label {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 9px;
-  border: 1px solid #eee6f0;
-  border-radius: 10px;
-  background: #fff;
-  color: #4a3552;
-  cursor: pointer;
-  font-size: 10px;
-}
-
-.portal-promotion-products label > span {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.portal-promotion-products label > small {
-  color: #897a90;
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.portal-promotion-products input {
-  accent-color: #70418a;
-}
-
-.portal-promotion-products:disabled {
-  opacity: 0.7;
-}
-
-.portal-subscription-plans {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
 .portal-plan-card {
   display: grid;
   align-content: start;
@@ -1256,34 +1208,148 @@
   background: #fff;
 }
 
-.portal-plan-card.is-highlighted {
-  border-color: #bda2ca;
-  background: linear-gradient(145deg, #fff, #f8f2fa);
+.portal-plan-freemium {
+  width: min(100%, 720px);
+  justify-self: center;
+  gap: 0;
+  padding: 22px;
+  border-color: #d7c6e2;
+  background: linear-gradient(145deg, #fff, #faf6fc);
+  box-shadow: 0 12px 30px rgb(73 38 91 / 8%);
 }
 
-.portal-plan-card > strong {
-  font-size: 20px;
-  letter-spacing: -0.5px;
+.portal-plan-hero {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
 }
 
-.portal-plan-card > strong small {
-  color: #897a90;
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0;
+.portal-plan-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid #e3d7ea;
+  border-radius: 13px;
+  background: #f2eaf7;
+  color: #70418a;
+  font-size: 22px;
 }
 
-.portal-plan-card > p,
-.portal-plan-requirement {
-  min-height: 30px;
+.portal-plan-title h3 {
   margin: 0;
+  color: #382344;
+  font-size: 20px;
+}
+
+.portal-plan-title p {
+  margin: 4px 0 0;
   color: #84718e;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
-.portal-plan-card > .portal-primary-button {
+.portal-plan-price {
+  display: grid;
+  justify-items: end;
+}
+
+.portal-plan-price strong {
+  color: #382344;
+  font-size: 25px;
+  letter-spacing: -0.6px;
+}
+
+.portal-plan-price small,
+.portal-plan-terms {
+  color: #897a90;
+  font-size: 10px;
+}
+
+.portal-plan-cta {
   width: 100%;
+  min-height: 46px;
+  margin-top: 18px;
+}
+
+.portal-plan-terms {
+  margin: 7px 0 0;
+  text-align: center;
+}
+
+.portal-plan-benefits {
+  margin-top: 19px;
+  padding-top: 17px;
+  border-top: 1px solid #eee6f0;
+}
+
+.portal-plan-benefits h3 {
+  margin: 0 0 11px;
+  color: #4a3552;
+  font-size: 12px;
+}
+
+.portal-plan-benefits ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.portal-plan-benefits li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  color: #65566d;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.portal-plan-benefits li > span {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: #edf8f0;
+  color: #38734a;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.portal-dashboard-locked {
+  display: grid;
+  justify-items: center;
+  padding: 26px 20px;
+  text-align: center;
+}
+
+.portal-dashboard-lock-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 13px;
+  background: #f2eaf7;
+  color: #70418a;
+  font-size: 20px;
+}
+
+.portal-dashboard-locked h2 {
+  margin: 12px 0 5px;
+  color: #382344;
+  font-size: 16px;
+}
+
+.portal-dashboard-locked p {
+  max-width: 480px;
+  margin: 0;
+  color: #84718e;
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .portal-subscription-footnote {
@@ -1981,12 +2047,23 @@
     gap: 9px;
   }
 
-  .portal-promotion-products {
-    grid-template-columns: 1fr;
+  .portal-plan-freemium {
+    padding: 17px;
   }
 
-  .portal-subscription-plans {
-    grid-template-columns: 1fr;
+  .portal-plan-hero {
+    grid-template-columns: 42px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .portal-plan-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .portal-plan-price {
+    grid-column: 2;
+    justify-items: start;
   }
 
   .portal-card-heading {

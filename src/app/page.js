@@ -12,6 +12,12 @@ import {
   getDemoOrders,
   subscribeToDemoOrders,
 } from "@/lib/demo-orders";
+import {
+  DEMO_BUSINESS_ID,
+  getDemoFreemiumEnabled,
+  subscribeToDemoFreemium,
+} from "@/lib/demo-freemium";
+import { calculateOrderAdminFee } from "@/lib/order-fees.mjs";
 import Portal from "./Portal";
 
 const DEMO_CUSTOMER_EMAIL = "demo@lokalink.id";
@@ -32,12 +38,17 @@ function mapBusinessRecord(record) {
     .filter((subscription) =>
       subscription.status === "active"
       && subscription.starts_at
-      && subscription.expires_at
       && new Date(subscription.starts_at).getTime() <= Date.now()
-      && new Date(subscription.expires_at).getTime() > Date.now(),
+      && (subscription.plan_id === "freemium"
+        ? !subscription.expires_at
+        : subscription.expires_at && new Date(subscription.expires_at).getTime() > Date.now()),
     )
-    .sort((a, b) => new Date(b.expires_at).getTime() - new Date(a.expires_at).getTime())[0];
+    .sort((a, b) => {
+      const priority = (subscription) => subscription.plan_id === "freemium" ? 3 : subscription.plan_id === "boost_25k" ? 2 : 1;
+      return priority(b) - priority(a);
+    })[0];
   const promotedProductIds = new Set(activeSubscription?.promoted_product_ids || []);
+  const isFreemium = activeSubscription?.plan_id === "freemium";
   const products = (record.products || []).map((product) => ({
     id: product.id,
     name: product.name,
@@ -46,7 +57,7 @@ function mapBusinessRecord(record) {
     isPromoted: promotedProductIds.has(product.id),
   }));
   const productPrices = products.map((product) => product.price);
-  const promotionPriority = activeSubscription?.plan_id === "boost_25k" ? 2 : activeSubscription ? 1 : 0;
+  const promotionPriority = isFreemium ? 3 : activeSubscription?.plan_id === "boost_25k" ? 2 : activeSubscription ? 1 : 0;
 
   return {
     id: record.id,
@@ -61,15 +72,19 @@ function mapBusinessRecord(record) {
     description: record.description,
     address: record.address,
     products,
-    isPromoted: products.some((product) => product.isPromoted),
+    isFreemium,
+    isPromoted: isFreemium || products.some((product) => product.isPromoted),
     promotionPriority,
   };
 }
 
 function getRecommendedBusinesses(stores) {
+  const freemiumBusinesses = stores
+    .filter((business) => business.isFreemium)
+    .sort((a, b) => a.id.localeCompare(b.id));
   const promotedGroups = [2, 1].map((priority) =>
     stores
-      .filter((business) => business.isPromoted && business.promotionPriority === priority)
+      .filter((business) => !business.isFreemium && business.isPromoted && business.promotionPriority === priority)
       .sort((a, b) => a.id.localeCompare(b.id)),
   );
   const dayIndex = Math.floor(Date.now() / 86400000);
@@ -78,7 +93,7 @@ function getRecommendedBusinesses(stores) {
     const offset = dayIndex % group.length;
     return [...group.slice(offset), ...group.slice(0, offset)];
   });
-  return [...rotatedPromoted, ...stores.filter((business) => !business.isPromoted)];
+  return [...freemiumBusinesses, ...rotatedPromoted, ...stores.filter((business) => !business.isPromoted)];
 }
 
 const navItems = [
@@ -94,6 +109,10 @@ function formatCurrency(value) {
     currency: "IDR",
     maximumFractionDigits: 0,
   }).format(value);
+}
+
+function formatCommissionRate(rateBps) {
+  return `${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(rateBps / 100)}%`;
 }
 
 function formatOrderDate(value) {
@@ -339,7 +358,7 @@ function StoreCard({ business, onOpen, onToggleSave, saved }) {
           : <BusinessImage business={business} />}
       </button>
       <div className="store-card-copy">
-        {business.isPromoted && <span className="promotion-badge">Dipromosikan</span>}
+        {business.isPromoted && <span className={`promotion-badge${business.isFreemium ? " freemium-badge" : ""}`}>{business.isFreemium ? "Freemium" : "Dipromosikan"}</span>}
         <button className="store-name" type="button" onClick={() => onOpen(business)}>{business.name}</button>
         <p>Mulai {formatCurrency(business.price)} · {business.distance.toFixed(1).replace(".", ",")} km · <StarIcon /> {business.rating.toFixed(1).replace(".", ",")}</p>
         <div className="store-actions">
@@ -381,7 +400,7 @@ function HomeView({ businessesToShow, businessLoading, search, setSearch, onCate
       </section>
       <section className="dashboard-section">
         <div className="section-title-row">
-          <div><h2>Rekomendasi UMKM</h2><p>Promosi berbayar diberi label dan dirotasi setiap hari.</p></div>
+          <div><h2>Rekomendasi UMKM</h2><p>Toko Freemium selalu diprioritaskan di daftar rekomendasi.</p></div>
           <button className="text-button" type="button" onClick={() => onCategory("")}>Lihat semua <span aria-hidden="true">→</span></button>
         </div>
         <div className="store-grid">
@@ -444,7 +463,7 @@ function CategoryView({ category, stores, onOpen, onToggleSave, savedIds }) {
       <div className="category-store-list">{sortedStores.map((business) => (
         <article className="category-store-row" key={business.id}>
           <BusinessImage business={business} />
-          <div>{business.isPromoted && <span className="promotion-badge">Dipromosikan</span>}<h2>{business.name}</h2><p>Mulai {formatCurrency(business.price)} · {business.distance.toFixed(1).replace(".", ",")} km · ★ {business.rating.toFixed(1).replace(".", ",")}</p></div>
+          <div>{business.isPromoted && <span className={`promotion-badge${business.isFreemium ? " freemium-badge" : ""}`}>{business.isFreemium ? "Freemium" : "Dipromosikan"}</span>}<h2>{business.name}</h2><p>Mulai {formatCurrency(business.price)} · {business.distance.toFixed(1).replace(".", ",")} km · ★ {business.rating.toFixed(1).replace(".", ",")}</p></div>
           <button className="secondary-button small-button" type="button" onClick={() => onToggleSave(business.id)}>{savedIds.includes(business.id) ? "Ditandai" : "Tandai"}</button>
           <button className="primary-button small-button" type="button" onClick={() => onOpen(business)}>Lihat informasi</button>
         </article>
@@ -630,8 +649,10 @@ function CheckoutView({ cartEntries, onBack, onPlaceOrder, profile, onChangeProf
   const [note, setNote] = useState("");
   const [pickupTime, setPickupTime] = useState("now");
   const subtotal = cartEntries.reduce((total, entry) => total + entry.product.price * entry.quantity, 0);
+  const adminFee = calculateOrderAdminFee(cartEntries);
   const deliveryFee = fulfillment === "Antar" ? (isDemo ? DEMO_DELIVERY_FEE : 4000) : 0;
   const discount = promoApplied ? Math.min(2000, subtotal) : 0;
+  const total = subtotal + adminFee.amount + deliveryFee - discount;
   return (
     <section className="page-view checkout-view">
       <div className="page-heading"><h1>Data diri</h1></div>
@@ -642,7 +663,14 @@ function CheckoutView({ cartEntries, onBack, onPlaceOrder, profile, onChangeProf
         <label htmlFor="pickup-time">Waktu pengambilan</label><select id="pickup-time" value={pickupTime} onChange={(event) => setPickupTime(event.target.value)}><option value="now">Ambil sekarang</option><option value="later">Ambil nanti</option></select>
         <label htmlFor="checkout-note">Catatan</label><textarea id="checkout-note" maxLength={1000} placeholder="Tulis catatan untuk penjual" rows={4} value={note} onChange={(event) => setNote(event.target.value)} />
         <div className="checkout-payment-choice"><span>Metode pembayaran</span><strong>{isDemo ? "Simulasi demo" : "QRIS"}</strong><small>{isDemo ? "Tidak ada pembayaran atau uang sungguhan yang diproses." : "Scan QR dan unggah bukti pembayaran setelah pesanan dibuat."}</small></div>
-        <button className="primary-button mobile-submit" type="submit" disabled={submitting || cartEntries.length === 0}>{submitting ? "Menyimpan pesanan..." : `${isDemo ? "Kirim pesanan demo" : "Lanjut bayar"} · ${formatCurrency(subtotal + deliveryFee - discount)}`}</button>
+        <div className="checkout-order-summary">
+          <div><span>Subtotal</span><span>{formatCurrency(subtotal)}</span></div>
+          {adminFee.amount > 0 && <div><span>Biaya admin makanan/minuman ({formatCommissionRate(adminFee.rateBps)})</span><span>{formatCurrency(adminFee.amount)}</span></div>}
+          {deliveryFee > 0 && <div><span>Ongkir</span><span>{formatCurrency(deliveryFee)}</span></div>}
+          {discount > 0 && <div><span>Promo</span><span>− {formatCurrency(discount)}</span></div>}
+          <div className="checkout-order-total"><strong>Total pembayaran</strong><strong>{formatCurrency(total)}</strong></div>
+        </div>
+        <button className="primary-button mobile-submit" type="submit" disabled={submitting || cartEntries.length === 0}>{submitting ? "Menyimpan pesanan..." : `${isDemo ? "Kirim pesanan demo" : "Lanjut bayar"} · ${formatCurrency(total)}`}</button>
       </form>
       <button className="text-button back-link" type="button" onClick={onBack}>← Kembali ke keranjang</button>
     </section>
@@ -743,8 +771,9 @@ function Sidebar({ activePage, setActivePage, onLogin, onLogout, user, onPortalH
 
 function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, promo, setPromoApplied, promoApplied, setPromo, promoMessage, setPromoMessage, subtotal, onCheckout, activePage, savedStores, comparedStores, onClearSaved, onLogin, onSaveProfile, filters, setFilters, user, orders, profile, submittingOrder, paymentOrder }) {
   const deliveryFee = fulfillment === "Antar" && entries.length ? (user?.isDemo ? DEMO_DELIVERY_FEE : 4000) : 0;
+  const adminFee = calculateOrderAdminFee(entries);
   const discount = promoApplied ? Math.min(2000, subtotal) : 0;
-  const total = subtotal + deliveryFee - discount;
+  const total = subtotal + adminFee.amount + deliveryFee - discount;
   if (activePage === "compare") {
     const compared = comparedStores.slice(0, 2);
     return (
@@ -839,7 +868,13 @@ function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, pro
       </div>
       {activePage === "home" && <><form className="promo-field" onSubmit={(event) => { event.preventDefault(); const valid = promo.trim().toUpperCase() === "MAHASISWA"; setPromoApplied(valid); setPromoMessage(valid ? "Promo berhasil diterapkan." : "Kode promo tidak valid."); }}><input aria-label="Kode promo" placeholder="Kode promo" value={promo} onChange={(event) => { setPromo(event.target.value); setPromoApplied(false); setPromoMessage(""); }} /><button type="submit">{promoApplied ? "AKTIF" : "MAHASISWA"}</button></form>{promoMessage && <p className={`promo-message${promoApplied ? "" : " error-notice"}`} role={promoApplied ? "status" : "alert"}>{promoMessage}</p>}</>}
       {activePage === "checkout" && <p className="checkout-estimate">Estimasi siap 15 menit</p>}
-      <div className="cart-totals"><div><span>Subtotal</span><span>{formatCurrency(subtotal)}</span></div>{activePage !== "checkout" && <div><span>Ongkir</span><span>{formatCurrency(deliveryFee)}</span></div>}      {promoApplied && <div><span>Promo</span><span>− {formatCurrency(discount)}</span></div>}<div className="cart-total"><strong>Total</strong><strong>{formatCurrency(total)}</strong></div></div>
+      <div className="cart-totals">
+        <div><span>Subtotal</span><span>{formatCurrency(subtotal)}</span></div>
+        {adminFee.amount > 0 && <div><span>Biaya admin makanan/minuman ({formatCommissionRate(adminFee.rateBps)})</span><span>{formatCurrency(adminFee.amount)}</span></div>}
+        {deliveryFee > 0 && <div><span>Ongkir</span><span>{formatCurrency(deliveryFee)}</span></div>}
+        {promoApplied && <div><span>Promo</span><span>− {formatCurrency(discount)}</span></div>}
+        <div className="cart-total"><strong>Total</strong><strong>{formatCurrency(total)}</strong></div>
+      </div>
       <button className="primary-button cart-submit" type={activePage === "checkout" ? "submit" : "button"} form={activePage === "checkout" ? "checkout-form" : undefined} disabled={!entries.length || (activePage === "checkout" && submittingOrder)} onClick={activePage === "checkout" ? undefined : onCheckout}>{activePage === "checkout" ? submittingOrder ? "Menyimpan pesanan..." : user?.isDemo ? "Buat pesanan demo" : "Bayar sekarang" : "Pesan sekarang"}</button>
       <p className="prototype-caption cart-prototype-note">{user?.isDemo ? "Mode demo: pesanan disimpan di browser ini tanpa pembayaran sungguhan." : user ? "Pesanan akan tersimpan di akunmu." : "Masuk untuk checkout dan simpan riwayat pesanan."}</p>
     </aside>
@@ -858,6 +893,7 @@ export default function Home() {
     supabase ? "" : "Supabase belum dikonfigurasi. Periksa NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.",
   );
   const [businessRefresh, setBusinessRefresh] = useState(0);
+  const [demoFreemiumEnabled, setDemoFreemiumEnabledState] = useState(false);
   const [cart, setCart] = useState([]);
   const [savedIds, setSavedIds] = useState(["ayam-geprek-arnold", "laundry-al-barokah", "cahaya-motor", "bakso-pak-kumis"]);
   const [selectedIds, setSelectedIds] = useState(["ayam-geprek-arnold", "laundry-al-barokah"]);
@@ -899,6 +935,19 @@ export default function Home() {
 
     syncDemoOrders();
     return subscribeToDemoOrders(syncDemoOrders);
+  }, []);
+
+  useEffect(() => {
+    function syncDemoFreemium() {
+      try {
+        setDemoFreemiumEnabledState(getDemoFreemiumEnabled());
+      } catch (error) {
+        setBusinessError(`Katalog tetap tampil, tetapi status Freemium demo gagal dibaca: ${error.message}`);
+      }
+    }
+
+    syncDemoFreemium();
+    return subscribeToDemoFreemium(syncDemoFreemium);
   }, []);
 
   useEffect(() => {
@@ -986,10 +1035,13 @@ export default function Home() {
         }
       }
 
-      const mappedBusinesses = businessRecords.map((business) => mapBusinessRecord({
-        ...business,
-        business_subscriptions: subscriptionsByBusiness.get(business.id) || [],
-      }));
+      const mappedBusinesses = businessRecords.map((business) => {
+        const businessSubscriptions = subscriptionsByBusiness.get(business.id) || [];
+        return mapBusinessRecord({
+          ...business,
+          business_subscriptions: businessSubscriptions,
+        });
+      });
       setBusinesses(mappedBusinesses);
       setActiveBusiness((current) =>
         mappedBusinesses.find((business) => business.id === current?.id) || mappedBusinesses[0] || null,
@@ -1044,7 +1096,7 @@ export default function Home() {
         supabase.from("profiles").select("full_name, phone, address").eq("id", authUser.id).maybeSingle(),
         supabase
           .from("orders")
-          .select("id, order_number, created_at, total, status, payment_status, payment_proof_path, order_items(id, business_id, product_id, business_name, product_name, unit_price, quantity)")
+          .select("id, order_number, created_at, subtotal, admin_fee_base, admin_fee_rate_bps, admin_fee, delivery_fee, discount, total, status, payment_status, payment_proof_path, order_items(id, business_id, product_id, business_name, product_name, unit_price, quantity)")
           .order("created_at", { ascending: false }),
       ]);
     }).then((results) => {
@@ -1086,7 +1138,14 @@ export default function Home() {
   const subtotal = cartEntries.reduce((total, entry) => total + entry.product.price * entry.quantity, 0);
   const customerOrders = authUser?.isDemo ? demoOrders : orders;
   const savedStores = businesses.filter((business) => savedIds.includes(business.id));
-  const visibleBusinesses = businesses.filter((business) =>
+  const catalogBusinesses = demoFreemiumEnabled
+    ? businesses.map((business) =>
+      business.id === DEMO_BUSINESS_ID || business.name === DEMO_BUSINESS_NAME
+        ? { ...business, isFreemium: true, isPromoted: true, promotionPriority: 3 }
+        : business,
+    )
+    : businesses;
+  const visibleBusinesses = catalogBusinesses.filter((business) =>
     (!activeCategory || business.category === activeCategory) &&
     `${business.name} ${business.category}`.toLocaleLowerCase("id").includes(search.trim().toLocaleLowerCase("id")) &&
     (activePage !== "category" || filters.maxPrice === null || business.price < filters.maxPrice) &&
@@ -1267,6 +1326,7 @@ export default function Home() {
       const business = cartEntries[0].business;
       const now = new Date().toISOString();
       const subtotalAmount = cartEntries.reduce((sum, entry) => sum + entry.product.price * entry.quantity, 0);
+      const adminFee = calculateOrderAdminFee(cartEntries);
       const deliveryFee = fulfillment === "Antar" ? DEMO_DELIVERY_FEE : 0;
       const discount = promoApplied ? Math.min(2000, subtotalAmount) : 0;
       const orderId = `demo-${crypto.randomUUID()}`;
@@ -1279,8 +1339,11 @@ export default function Home() {
         fulfillment,
         pickup_time: details.pickupTime,
         note: details.note.trim(),
-        total: subtotalAmount + deliveryFee - discount,
+        total: subtotalAmount + adminFee.amount + deliveryFee - discount,
         revenue: subtotalAmount - discount,
+        admin_fee_base: adminFee.base,
+        admin_fee_rate_bps: adminFee.rateBps,
+        admin_fee: adminFee.amount,
         delivery_fee: deliveryFee,
         status: "Dipesan",
         delivery_status: fulfillment === "Antar" ? "Menunggu kurir" : "Tidak perlu kurir",

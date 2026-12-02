@@ -442,6 +442,12 @@ textarea:focus-visible {
   line-height: 1.2;
 }
 
+.freemium-badge {
+  border-color: #cce6d3;
+  background: #edf8f0;
+  color: #38734a;
+}
+
 .menu-card .promotion-badge {
   margin-bottom: 6px;
 }
@@ -1465,6 +1471,31 @@ textarea:focus-visible {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.checkout-order-summary {
+  display: grid;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid #eee6f0;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.checkout-order-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.checkout-order-summary .checkout-order-total {
+  padding-top: 9px;
+  border-top: 1px solid rgb(67 24 88 / 20%);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
 }
 
 .payment-view {
