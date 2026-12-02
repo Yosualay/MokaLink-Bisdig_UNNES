@@ -4,6 +4,13 @@ import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { getMenuImageUrl, registerOwnerBusinessWithMenuImage } from "@/lib/owner-business";
+import {
+  clearDemoOrders,
+  DEMO_BUSINESS_NAME,
+  getDemoOrders,
+  subscribeToDemoOrders,
+  updateDemoOrder,
+} from "@/lib/demo-orders";
 
 const money = (value) => new Intl.NumberFormat("id-ID", {
   style: "currency",
@@ -18,17 +25,13 @@ const paymentStatusLabels = {
   rejected: "Bukti perlu diperbaiki",
 };
 
-const demoOrders = [
-  { id: "demo-1", order_number: "LL-DEMO-1024", buyer_name: "Nadia Putri", phone: "0812 3456 7890", address: "Jl. Melati No. 8", fulfillment: "Antar", total: 42000, status: "Dipesan", created_at: new Date().toISOString(), items: [{ product_name: "Paket Geprek", quantity: 2, unit_price: 19000 }] },
-  { id: "demo-2", order_number: "LL-DEMO-1023", buyer_name: "Rafi Akbar", phone: "0813 1111 2222", address: "Kampus BSI", fulfillment: "Antar", total: 28000, status: "Diproses", created_at: new Date(Date.now() - 86400000).toISOString(), items: [{ product_name: "Geprek Sambal Matah", quantity: 1, unit_price: 28000 }] },
-  { id: "demo-3", order_number: "LL-DEMO-1022", buyer_name: "Siti Rahma", phone: "0812 1111 2222", address: "Jl. Kenanga No. 4", fulfillment: "Antar", total: 18000, status: "Siap diambil", delivery_status: "Menunggu kurir", created_at: new Date(Date.now() - 172800000).toISOString(), items: [{ product_name: "Ayam Geprek", quantity: 2, unit_price: 9000 }] },
-  { id: "demo-4", order_number: "LL-DEMO-1021", buyer_name: "Dimas Pratama", phone: "0812 2222 3333", address: "Jl. Anggrek No. 5", fulfillment: "Antar", total: 35000, status: "Selesai", delivery_status: "Terkirim", delivery_driver_id: "demo-driver", created_at: new Date(Date.now() - 259200000).toISOString(), items: [{ product_name: "Paket Geprek", quantity: 1, unit_price: 35000 }] },
-];
-
 const DEMO_PRODUCTS = [
-  { id: "dp-1", name: "Paket Geprek", price: 19000 },
-  { id: "dp-2", name: "Geprek Sambal Matah", price: 28000 },
-  { id: "dp-3", name: "Es Teh Jumbo", price: 6000 },
+  { id: "dp-1", name: "Ayam Geprek", price: 9000 },
+  { id: "dp-2", name: "Paket Geprek Dada", price: 35000 },
+  { id: "dp-3", name: "Paket Geprek Paha Atas", price: 35000 },
+  { id: "dp-4", name: "Paket Geprek Paha Bawah", price: 32000 },
+  { id: "dp-5", name: "Paket Geprek Sayap", price: 32000 },
+  { id: "dp-6", name: "Ayam Geprek Sambal Matah", price: 28000 },
 ];
 
 const subscriptionPlans = [
@@ -170,8 +173,7 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
   const [driverForm, setDriverForm] = useState({ name: user?.user_metadata?.full_name || "", phone: "", vehicle: "Motor" });
   const [saving, setSaving] = useState(false);
   const [demoMenu, setDemoMenu] = useState(DEMO_PRODUCTS);
-  const [demoOwnerOrders, setDemoOwnerOrders] = useState(demoOrders);
-  const [demoDeliveryOrders, setDemoDeliveryOrders] = useState(demoOrders);
+  const [sharedDemoOrders, setSharedDemoOrders] = useState([]);
   const [demoSubscriptions, setDemoSubscriptions] = useState([]);
   const [demoAvailable, setDemoAvailable] = useState(true);
 
@@ -256,20 +258,39 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
     };
   }, [demo, loadData, refresh]);
 
+  useEffect(() => {
+    if (!demo) return undefined;
+
+    function syncDemoOrders() {
+      try {
+        setSharedDemoOrders(getDemoOrders());
+        setError("");
+      } catch (loadError) {
+        setError(`Gagal memuat pesanan demo: ${loadError.message}`);
+      }
+    }
+
+    syncDemoOrders();
+    return subscribeToDemoOrders(syncDemoOrders);
+  }, [demo]);
+
   const ownerMetrics = useMemo(() => {
-    const metricOrders = demo ? demoOwnerOrders : orders;
+    const metricOrders = demo
+      ? sharedDemoOrders.filter((order) => order.business_name === DEMO_BUSINESS_NAME)
+      : orders;
+    const earnedOrders = demo ? metricOrders.filter((order) => order.status === "Selesai") : metricOrders;
     const today = new Date();
     const activeOrders = metricOrders.filter((order) => !["Selesai", "Dibatalkan"].includes(order.status));
-    const todayRevenue = metricOrders.filter((order) => new Date(order.created_at).toDateString() === today.toDateString()).reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
+    const todayRevenue = earnedOrders.filter((order) => new Date(order.created_at).toDateString() === today.toDateString()).reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
     const weekly = Array.from({ length: 7 }, (_, index) => {
       const date = new Date();
       date.setDate(date.getDate() - (6 - index));
-      const amount = metricOrders.filter((order) => new Date(order.created_at).toDateString() === date.toDateString()).reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
+      const amount = earnedOrders.filter((order) => new Date(order.created_at).toDateString() === date.toDateString()).reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
       return { label: date.toLocaleDateString("id-ID", { weekday: "short" }), amount };
     });
     const peak = Math.max(...weekly.map((day) => day.amount), 1);
     return { activeOrders, todayRevenue, weekly: weekly.map((day) => ({ ...day, height: Math.max(8, Math.round(day.amount / peak * 100)) })) };
-  }, [demo, demoOwnerOrders, orders]);
+  }, [demo, orders, sharedDemoOrders]);
 
   async function registerBusiness(event) {
     event.preventDefault();
@@ -369,8 +390,10 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
 
   async function changeOrderStatus(orderId, status) {
     if (demo) {
-      setDemoOwnerOrders((items) => items.map((order) => order.id === orderId ? { ...order, status } : order));
-      setDemoDeliveryOrders((items) => items.map((order) => order.id === orderId ? { ...order, status } : order));
+      updateSharedDemoOrder(orderId, {
+        status,
+        ...(status === "Selesai" ? { delivery_status: "Tidak perlu kurir" } : {}),
+      }, "Status pesanan demo berhasil diperbarui.");
       return;
     }
     await withSaving(async () => {
@@ -383,7 +406,10 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
 
   async function claimOrder(orderId) {
     if (demo) {
-      setDemoDeliveryOrders((items) => items.map((order) => order.id === orderId ? { ...order, delivery_driver_id: "demo-driver", delivery_status: "Dalam perjalanan" } : order));
+      updateSharedDemoOrder(orderId, {
+        delivery_driver_id: "demo-driver",
+        delivery_status: "Dalam perjalanan",
+      }, "Pesanan demo berhasil diambil.");
       return;
     }
     await withSaving(async () => {
@@ -396,7 +422,10 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
 
   async function completeOrder(orderId) {
     if (demo) {
-      setDemoDeliveryOrders((items) => items.map((order) => order.id === orderId ? { ...order, status: "Selesai", delivery_status: "Terkirim" } : order));
+      updateSharedDemoOrder(orderId, {
+        status: "Selesai",
+        delivery_status: "Terkirim",
+      }, "Pengantaran demo selesai. Pendapatan simulasi diperbarui.");
       return;
     }
     await withSaving(async () => {
@@ -415,10 +444,40 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
     });
   }
 
+  function updateSharedDemoOrder(orderId, changes, successMessage) {
+    try {
+      const nextOrders = updateDemoOrder(orderId, changes);
+      if (!nextOrders) {
+        setError("Pesanan demo tidak ditemukan. Perbarui dashboard lalu coba lagi.");
+        return;
+      }
+      setSharedDemoOrders(nextOrders);
+      setError("");
+      setNotice(successMessage);
+    } catch (updateError) {
+      setError(`Gagal memperbarui pesanan demo: ${updateError.message}`);
+    }
+  }
+
+  function resetSharedDemoOrders() {
+    try {
+      clearDemoOrders();
+      setSharedDemoOrders([]);
+      setError("");
+      setNotice("Pesanan simulasi pelanggan telah direset.");
+    } catch (resetError) {
+      setError(`Gagal mereset pesanan demo: ${resetError.message}`);
+    }
+  }
+
   const title = role === "owner" ? "Ruang usaha" : "Mitra pengantar";
   const roleName = role === "owner" ? "Pemilik UMKM" : "Pengantar";
   const effectiveProducts = demo ? demoMenu : products;
-  const effectiveOrders = demo ? (role === "owner" ? demoOwnerOrders : demoDeliveryOrders) : orders;
+  const effectiveOrders = demo
+    ? sharedDemoOrders.filter((order) => role === "owner"
+      ? order.business_name === DEMO_BUSINESS_NAME
+      : order.fulfillment === "Antar")
+    : orders;
   const effectiveSubscriptions = demo ? demoSubscriptions : subscriptions;
   const activeDriverOrders = effectiveOrders.filter((order) => role === "driver" && order.status === "Siap diambil" && (demo ? order.delivery_driver_id === "demo-driver" : order.delivery_driver_id === user?.id));
   const availableDriverOrders = effectiveOrders.filter((order) => role === "driver" && order.status === "Siap diambil" && !order.delivery_driver_id);
@@ -427,8 +486,8 @@ function RolePanel({ role, user, onBack, onSignOut, onAuthenticated, authError }
     <div className="portal-page">
       <PortalHeader onBack={onBack} user={user} onSignOut={onSignOut} />
       <main className="portal-dashboard">
-        <div className="portal-dashboard-top"><div><span className="portal-kicker">{roleName.toUpperCase()} · LOKALINK</span><h1>{demo ? "Dashboard demo" : `${title}${user?.user_metadata?.full_name ? `, ${user.user_metadata.full_name.split(" ")[0]}` : ""}`}</h1><p>{role === "owner" ? "Ringkasan usaha dan pesanan pelangganmu." : "Temukan pesanan di sekitar dan antar dengan nyaman."}</p></div><div className="portal-top-actions"><span className={`portal-live-pill${demo || !user ? " is-demo" : ""}`}><i />{demo ? "MODE DEMO" : user ? "AKUN AKTIF" : "BELUM MASUK"}</span><button className="portal-secondary-button" type="button" onClick={() => setRefresh((value) => value + 1)} disabled={loading || saving}>↻ Perbarui</button></div></div>
-        {demo && <div className="portal-demo-banner"><strong>Ini contoh data demo.</strong> Menu dan status yang kamu ubah hanya berlaku selama sesi ini, tidak masuk ke database.</div>}
+        <div className="portal-dashboard-top"><div><span className="portal-kicker">{roleName.toUpperCase()} · LOKALINK</span><h1>{demo ? "Dashboard demo" : `${title}${user?.user_metadata?.full_name ? `, ${user.user_metadata.full_name.split(" ")[0]}` : ""}`}</h1><p>{role === "owner" ? "Ringkasan usaha dan pesanan pelangganmu." : "Temukan pesanan di sekitar dan antar dengan nyaman."}</p></div><div className="portal-top-actions"><span className={`portal-live-pill${demo || !user ? " is-demo" : ""}`}><i />{demo ? "MODE DEMO" : user ? "AKUN AKTIF" : "BELUM MASUK"}</span>{demo && <button className="portal-secondary-button" type="button" onClick={resetSharedDemoOrders}>Reset pesanan demo</button>}<button className="portal-secondary-button" type="button" onClick={() => setRefresh((value) => value + 1)} disabled={loading || saving}>↻ Perbarui</button></div></div>
+        {demo && <div className="portal-demo-banner"><strong>Simulasi tanpa transaksi sungguhan.</strong> Pesanan pelanggan tersimpan sementara di browser ini dan tersinkron antar-tab. Proses order pelanggan melalui dashboard ini; reset hanya menghapus pesanan demo.</div>}
         {notice && <p className="portal-notice" role="status">{notice}</p>}
         {error && <p className="portal-notice portal-error" role="alert">{error}</p>}
         {authError && <p className="portal-notice portal-error" role="alert">{authError}</p>}
@@ -500,8 +559,9 @@ function DriverRegistrationForm({ form, setForm, saving, onSubmit }) {
 }
 
 function OwnerDashboard({ demo = false, business, products, orders, metrics, subscriptions, saving, onAddProduct, productName, setProductName, productPrice, setProductPrice, onRequestSubscription, onChangeStatus }) {
-  const revenue = orders.reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
-  const average = orders.length ? Math.round(revenue / orders.length) : 0;
+  const revenueOrders = demo ? orders.filter((order) => order.status === "Selesai") : orders;
+  const revenue = revenueOrders.reduce((sum, order) => sum + (order.revenue ?? order.total), 0);
+  const average = revenueOrders.length ? Math.round(revenue / revenueOrders.length) : 0;
   return (
     <div className="portal-owner-layout">
       <section className="portal-store-banner"><div className="portal-store-avatar">✦</div><div><span>{business.category || "UMKM"} · TOKO AKTIF</span><h2>{business.name}</h2><p>{business.address || "Alamat toko belum ditambahkan"}</p></div><button className="portal-secondary-button" type="button" onClick={() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" })}>Kelola menu ↓</button></section>
@@ -512,10 +572,10 @@ function OwnerDashboard({ demo = false, business, products, orders, metrics, sub
         <section className="portal-card portal-pending-card"><div className="portal-card-heading"><div><span className="portal-kicker">PERLU TINDAKAN</span><h2>Pesanan baru</h2></div><span className="portal-count-badge">{metrics.activeOrders.length}</span></div>{metrics.activeOrders.slice(0, 3).map((order) => <div className="portal-pending-row" key={order.id}><span className="portal-pending-dot" /><div><strong>{order.buyer_name}</strong><small>{order.order_number} · {order.items.length} item</small></div><b>{money(order.revenue ?? order.total)}</b></div>)}{metrics.activeOrders.length === 0 && <p className="portal-empty">Belum ada pesanan aktif. Pesanan pre-order akan muncul di sini.</p>}</section>
       </div>
       <section className="portal-card portal-menu-card"><div className="portal-card-heading"><div><span className="portal-kicker">KATALOG TOKO</span><h2>Menu & layanan</h2><p>Atur daftar produk yang tampil di katalog pelanggan.</p></div><span className="portal-count-badge">{products.length} item</span></div><div className="portal-product-list">{products.map((product) => { const imageUrl = getMenuImageUrl(product.image_path); return <div className="portal-product-row" key={product.id}><span className="portal-product-thumb" style={imageUrl ? { backgroundImage: `url("${imageUrl}")` } : undefined}>{imageUrl ? "" : "✦"}</span><strong>{product.name}</strong><span>{money(product.price)}</span><span className="portal-product-active">Tersedia</span></div>; })}</div><form className="portal-add-product" onSubmit={onAddProduct}><label>Nama menu<input maxLength={120} placeholder="Contoh: Es Teh Jumbo" value={productName} onChange={(event) => setProductName(event.target.value)} required /></label><label>Harga<input type="number" min="0" step="1" placeholder="10000" value={productPrice} onChange={(event) => setProductPrice(event.target.value)} required /></label><button className="portal-primary-button" type="submit" disabled={saving}>＋ Tambah menu</button></form></section>
-      <section className="portal-card portal-orders-card"><div className="portal-card-heading"><div><span className="portal-kicker">PESANAN PRE-ORDER</span><h2>Pesanan pelanggan</h2><p>Pesanan QRIS hanya dapat diproses setelah pembayaran diverifikasi.</p></div></div><div className="portal-orders-table"><div className="portal-orders-head"><span>PELANGGAN</span><span>PESANAN</span><span>RINGKASAN</span><span>STATUS</span><span>TINDAKAN</span></div>{orders.map((order) => {
+      <section className="portal-card portal-orders-card"><div className="portal-card-heading"><div><span className="portal-kicker">PESANAN PRE-ORDER</span><h2>Pesanan pelanggan</h2><p>{demo ? "Pendapatan simulasi tercatat setelah pesanan selesai; pembayaran tidak dipungut." : "Pesanan QRIS hanya dapat diproses setelah pembayaran diverifikasi."}</p></div></div><div className="portal-orders-table"><div className="portal-orders-head"><span>PELANGGAN</span><span>PESANAN</span><span>RINGKASAN</span><span>STATUS</span><span>TINDAKAN</span></div>{orders.map((order) => {
         const paymentBlocked = order.payment_method === "QRIS" && order.payment_status !== "paid";
         const paymentStatus = paymentStatusLabels[order.payment_status] || "Pembayaran belum lunas";
-        return <div className="portal-orders-row" key={order.id}><div><strong>{order.buyer_name}</strong><small>{order.phone}</small></div><div><strong>{order.order_number}</strong><small>{new Date(order.created_at).toLocaleDateString("id-ID")}</small></div><div><strong>{money(order.revenue ?? order.total)}</strong><small>{order.items.map((item) => `${item.product_name} × ${item.quantity}`).join(", ")}</small></div><div className="portal-order-status"><span className={`portal-status status-${order.status === "Selesai" ? "done" : order.status === "Dibatalkan" ? "cancelled" : "progress"}`}>{order.status}</span>{order.payment_method === "QRIS" && <span className={`portal-payment-status payment-${order.payment_status}`}>{paymentStatus}</span>}</div><div className="portal-order-actions">{paymentBlocked ? <span>{paymentStatus}</span> : <>{order.status === "Dipesan" && <button type="button" onClick={() => onChangeStatus(order.id, "Diproses")} disabled={saving}>Terima</button>}{order.status === "Diproses" && <button type="button" onClick={() => onChangeStatus(order.id, "Siap diambil")} disabled={saving}>Siapkan</button>}{order.status === "Siap diambil" && order.fulfillment === "Antar" && <span>Menunggu kurir</span>}</>}</div></div>;
+        return <div className="portal-orders-row" key={order.id}><div><strong>{order.buyer_name}</strong><small>{order.phone}</small></div><div><strong>{order.order_number}</strong><small>{new Date(order.created_at).toLocaleDateString("id-ID")}</small></div><div><strong>{money(order.revenue ?? order.total)}</strong><small>{order.items.map((item) => `${item.product_name} × ${item.quantity}`).join(", ")}</small></div><div className="portal-order-status"><span className={`portal-status status-${order.status === "Selesai" ? "done" : order.status === "Dibatalkan" ? "cancelled" : "progress"}`}>{order.status}</span>{order.demo_order && <span className="portal-payment-status payment-demo">Demo · tidak ditagih</span>}{order.payment_method === "QRIS" && <span className={`portal-payment-status payment-${order.payment_status}`}>{paymentStatus}</span>}</div><div className="portal-order-actions">{paymentBlocked ? <span>{paymentStatus}</span> : <>{order.status === "Dipesan" && <button type="button" onClick={() => onChangeStatus(order.id, "Diproses")} disabled={saving}>Terima</button>}{order.status === "Diproses" && <button type="button" onClick={() => onChangeStatus(order.id, "Siap diambil")} disabled={saving}>Siapkan</button>}{order.status === "Siap diambil" && order.fulfillment === "Antar" && <span>{order.delivery_driver_id ? "Sedang diantar" : "Menunggu kurir"}</span>}{demo && order.status === "Siap diambil" && order.fulfillment === "Ambil sendiri" && <button type="button" onClick={() => onChangeStatus(order.id, "Selesai")} disabled={saving}>Tandai selesai</button>}</>}</div></div>;
       })}{orders.length === 0 && <p className="portal-empty">Pesanan yang masuk akan ditampilkan di sini.</p>}</div></section>
     </div>
   );

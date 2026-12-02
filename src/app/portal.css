@@ -1439,6 +1439,10 @@
   color: #16854d;
 }
 
+.portal-payment-status.payment-demo {
+  color: #684279;
+}
+
 .portal-payment-status.payment-rejected {
   color: #a52a2a;
 }

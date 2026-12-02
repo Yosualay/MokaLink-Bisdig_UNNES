@@ -25,6 +25,24 @@ untuk memantau akun pelanggan dan pemilik. `profiles` menyimpan profil,
 pemilik secara privat, dan `orders`/`order_items` menyimpan pesanan. RLS
 membatasi data profil dan pemilik ke akun masing-masing.
 
+## Demo alur pesanan tanpa pembayaran
+
+Untuk presentasi, gunakan akun pelanggan lokal `demo@lokalink.id` dengan kata
+sandi `LokaLinkDemo2026!`. Pilih menu dari **Ayam Geprek Arnold**, lalu checkout
+dengan **Ambil sendiri** atau **Antar**. Pesanan demo tidak membuat transaksi,
+tidak mengunggah bukti QRIS, dan tidak mengubah data Supabase.
+
+Buka dashboard **Pemilik UMKM** dan **Pengantar** dalam tab lain pada browser
+yang sama, lalu pilih **Coba dashboard demo**. Pemilik dapat menerima dan
+menyiapkan pesanan; pesanan antar muncul di dashboard pengantar untuk diklaim
+dan diselesaikan. Pesanan ambil sendiri dapat ditandai selesai oleh pemilik.
+Pendapatan simulasi penjual muncul setelah pesanan selesai; pendapatan pengantar
+adalah Rp5.000 setelah pengantaran selesai.
+
+Pesanan demo dibagikan antar-tab lewat penyimpanan browser lokal, bukan antar
+perangkat atau browser yang berbeda. Gunakan **Reset pesanan demo** di dashboard
+demo untuk menghapus simulasi sebelum presentasi.
+
 Pendaftaran dari menu **Daftar UMKM** langsung menampilkan toko di katalog.
 Untuk menambah toko melalui Supabase, masukkan baris ke `public.businesses`
 (minimal nama dan kategori), lalu tambahkan menu ke `public.products` dengan

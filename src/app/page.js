@@ -1,10 +1,21 @@
 "use client";
 
 import Image from "next/image";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { getMenuImageUrl, registerOwnerBusinessWithMenuImage } from "@/lib/owner-business";
+import {
+  addDemoOrder,
+  clearDemoOrders,
+  DEMO_BUSINESS_NAME,
+  DEMO_DELIVERY_FEE,
+  getDemoOrders,
+  subscribeToDemoOrders,
+} from "@/lib/demo-orders";
 import Portal from "./Portal";
+
+const DEMO_CUSTOMER_EMAIL = "demo@lokalink.id";
+const DEMO_CUSTOMER_PASSWORD = "LokaLinkDemo2026!";
 
 const categories = [
   { id: "Makanan", icon: `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/category-food.png` },
@@ -99,6 +110,7 @@ function getPaymentStatusLabel(status) {
     pending_review: "Menunggu verifikasi",
     paid: "Lunas",
     rejected: "Bukti perlu diperbaiki",
+    demo: "Demo · tidak ditagih",
     not_required: "",
   })[status] || "Status pembayaran belum tersedia";
 }
@@ -190,6 +202,20 @@ function LoginDialog({ onClose, onAuthenticated }) {
     event.preventDefault();
     setNotice("");
     setErrorMessage("");
+    if (
+      mode === "login"
+      && email.trim().toLowerCase() === DEMO_CUSTOMER_EMAIL
+      && password === DEMO_CUSTOMER_PASSWORD
+    ) {
+      onAuthenticated({
+        id: "demo-customer",
+        email: DEMO_CUSTOMER_EMAIL,
+        user_metadata: { full_name: "Pelanggan Demo" },
+        isDemo: true,
+      });
+      return;
+    }
+
     if (!supabase) {
       setErrorMessage("Supabase belum dikonfigurasi. Isi NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.");
       return;
@@ -252,10 +278,17 @@ function LoginDialog({ onClose, onAuthenticated }) {
       <Logo />
       <span className="eyebrow">{mode === "signup" ? "BUAT AKUN" : "SELAMAT DATANG"}</span>
       <h2>{mode === "signup" ? "Mulai dukung UMKM sekitar." : "Belanja dekat, dukung hebat."}</h2>
-      <p className="muted-copy">Akunmu dipakai untuk menyimpan profil dan riwayat pesanan secara pribadi.</p>
+      <p className="muted-copy">{mode === "login" ? "Akun demo lokal untuk mencoba pemesanan tanpa transaksi uang sungguhan. Pesanan tersimpan sementara di browser ini." : "Akunmu dipakai untuk menyimpan profil dan riwayat pesanan secara pribadi."}</p>
       <button className="google-login" type="button" disabled={busy} onClick={signInWithGoogle}>
         <GoogleIcon /> Lanjutkan dengan Google
       </button>
+      {mode === "login" && <div className="demo-login-card">
+        <strong>Akun demo pelanggan · lokal</strong>
+        <span>Email <code>{DEMO_CUSTOMER_EMAIL}</code></span>
+        <span>Kata sandi <code>{DEMO_CUSTOMER_PASSWORD}</code></span>
+        <small>Pesanan demo tersimpan sementara di browser ini; profil tidak disimpan ke akun Supabase.</small>
+        <button type="button" onClick={() => { setEmail(DEMO_CUSTOMER_EMAIL); setPassword(DEMO_CUSTOMER_PASSWORD); setErrorMessage(""); }}>Isi akun demo</button>
+      </div>}
       <div className="form-divider"><span>{mode === "signup" ? "atau daftar dengan email" : "atau masuk dengan email"}</span></div>
       <form className="dialog-form" onSubmit={submitCredentials}>
         {mode === "signup" && <>
@@ -443,7 +476,7 @@ function CompareView({ savedStores, selectedIds, setSelectedIds, onOpen }) {
   );
 }
 
-function HistoryView({ orders, loading, businesses, onContinuePayment }) {
+function HistoryView({ orders, loading, businesses, onContinuePayment, isDemo, onClearDemoOrders }) {
   const [filter, setFilter] = useState("Semua");
   const visibleOrders = orders.filter((order) =>
     filter === "Semua" ||
@@ -452,7 +485,7 @@ function HistoryView({ orders, loading, businesses, onContinuePayment }) {
   );
   return (
     <section className="page-view history-view">
-      <div className="page-heading"><h1>Riwayat pesanan</h1><p>{orders.length} pesanan dari akunmu</p></div>
+      <div className="page-heading"><h1>Riwayat pesanan</h1><p>{orders.length} pesanan {isDemo ? "di browser ini" : "dari akunmu"}</p>{isDemo && orders.length > 0 && <button className="text-button" type="button" onClick={onClearDemoOrders}>Reset pesanan demo</button>}</div>
       <div className="sort-chips">{["Semua", "Diproses", "Selesai", "Dibatalkan"].map((item) => <button key={item} className={`filter-chip${filter === item ? " active" : ""}`} type="button" onClick={() => setFilter(item)}>{item}</button>)}</div>
       <div className="order-history-list">{visibleOrders.map((order) => {
         const business = businesses.find((item) => item.id === order.items[0]?.business_id);
@@ -461,7 +494,7 @@ function HistoryView({ orders, loading, businesses, onContinuePayment }) {
         return <article className="history-order-card" key={order.id}>{business && <BusinessImage business={business} />}<div className="history-order-copy"><h2>{order.businessNames}</h2><p>{order.order_number} · {formatOrderDate(order.created_at)}</p><p>{detail}</p></div><div className="history-order-total"><strong>{formatCurrency(order.total)}</strong><span className={`status-tag ${order.status === "Selesai" ? "status-done" : "status-progress"}`}>{order.status}</span>{order.payment_status !== "not_required" && <span className={`payment-status-tag payment-${order.payment_status}`}>{getPaymentStatusLabel(order.payment_status)}</span>}{canContinuePayment && <button className="primary-button small-button" type="button" onClick={() => onContinuePayment(order)}>Bayar QRIS</button>}</div></article>;
       })}</div>
       {loading && <p className="empty-message">Memuat riwayat pesanan...</p>}
-      {!loading && visibleOrders.length === 0 && <div className="empty-card"><h2>Belum ada pesanan</h2><p>Pesanan yang kamu buat akan tersimpan di akun dan tampil di sini.</p></div>}
+      {!loading && visibleOrders.length === 0 && <div className="empty-card"><h2>Belum ada pesanan</h2><p>{isDemo ? "Pesanan demo yang kamu buat akan muncul di riwayat dan dashboard UMKM." : "Pesanan yang kamu buat akan tersimpan di akun dan tampil di sini."}</p></div>}
     </section>
   );
 }
@@ -593,23 +626,23 @@ function OwnerRegistrationView({ user, profile, onLogin, onRegister, saving, not
   );
 }
 
-function CheckoutView({ cartEntries, onBack, onPlaceOrder, profile, onChangeProfile, fulfillment, promoApplied, submitting }) {
+function CheckoutView({ cartEntries, onBack, onPlaceOrder, profile, onChangeProfile, fulfillment, promoApplied, submitting, isDemo }) {
   const [note, setNote] = useState("");
   const [pickupTime, setPickupTime] = useState("now");
   const subtotal = cartEntries.reduce((total, entry) => total + entry.product.price * entry.quantity, 0);
-  const deliveryFee = fulfillment === "Antar" ? 4000 : 0;
+  const deliveryFee = fulfillment === "Antar" ? (isDemo ? DEMO_DELIVERY_FEE : 4000) : 0;
   const discount = promoApplied ? Math.min(2000, subtotal) : 0;
   return (
     <section className="page-view checkout-view">
       <div className="page-heading"><h1>Data diri</h1></div>
-      <form id="checkout-form" className="checkout-form" onSubmit={(event) => { event.preventDefault(); onPlaceOrder({ buyerName: profile.full_name, phone: profile.phone, address: profile.address, note, pickupTime, payment: "QRIS" }); }}>
+      <form id="checkout-form" className="checkout-form" onSubmit={(event) => { event.preventDefault(); onPlaceOrder({ buyerName: profile.full_name, phone: profile.phone, address: profile.address, note, pickupTime, payment: isDemo ? "DEMO" : "QRIS" }); }}>
         <label htmlFor="checkout-name">Nama</label><input id="checkout-name" autoComplete="name" maxLength={120} value={profile.full_name} onChange={(event) => onChangeProfile("full_name", event.target.value)} required />
         <label htmlFor="checkout-phone">Nomor HP</label><input id="checkout-phone" autoComplete="tel" maxLength={40} placeholder="08xx xxxx xxxx" inputMode="tel" value={profile.phone} onChange={(event) => onChangeProfile("phone", event.target.value)} required />
         {fulfillment === "Antar" && <><label htmlFor="checkout-address">Alamat antar</label><input id="checkout-address" autoComplete="street-address" maxLength={500} value={profile.address} onChange={(event) => onChangeProfile("address", event.target.value)} required /></>}
         <label htmlFor="pickup-time">Waktu pengambilan</label><select id="pickup-time" value={pickupTime} onChange={(event) => setPickupTime(event.target.value)}><option value="now">Ambil sekarang</option><option value="later">Ambil nanti</option></select>
         <label htmlFor="checkout-note">Catatan</label><textarea id="checkout-note" maxLength={1000} placeholder="Tulis catatan untuk penjual" rows={4} value={note} onChange={(event) => setNote(event.target.value)} />
-        <div className="checkout-payment-choice"><span>Metode pembayaran</span><strong>QRIS</strong><small>Scan QR dan unggah bukti pembayaran setelah pesanan dibuat.</small></div>
-        <button className="primary-button mobile-submit" type="submit" disabled={submitting || cartEntries.length === 0}>{submitting ? "Menyimpan pesanan..." : `Lanjut bayar · ${formatCurrency(subtotal + deliveryFee - discount)}`}</button>
+        <div className="checkout-payment-choice"><span>Metode pembayaran</span><strong>{isDemo ? "Simulasi demo" : "QRIS"}</strong><small>{isDemo ? "Tidak ada pembayaran atau uang sungguhan yang diproses." : "Scan QR dan unggah bukti pembayaran setelah pesanan dibuat."}</small></div>
+        <button className="primary-button mobile-submit" type="submit" disabled={submitting || cartEntries.length === 0}>{submitting ? "Menyimpan pesanan..." : `${isDemo ? "Kirim pesanan demo" : "Lanjut bayar"} · ${formatCurrency(subtotal + deliveryFee - discount)}`}</button>
       </form>
       <button className="text-button back-link" type="button" onClick={onBack}>← Kembali ke keranjang</button>
     </section>
@@ -709,7 +742,7 @@ function Sidebar({ activePage, setActivePage, onLogin, onLogout, user, onPortalH
 }
 
 function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, promo, setPromoApplied, promoApplied, setPromo, promoMessage, setPromoMessage, subtotal, onCheckout, activePage, savedStores, comparedStores, onClearSaved, onLogin, onSaveProfile, filters, setFilters, user, orders, profile, submittingOrder, paymentOrder }) {
-  const deliveryFee = fulfillment === "Antar" && entries.length ? 4000 : 0;
+  const deliveryFee = fulfillment === "Antar" && entries.length ? (user?.isDemo ? DEMO_DELIVERY_FEE : 4000) : 0;
   const discount = promoApplied ? Math.min(2000, subtotal) : 0;
   const total = subtotal + deliveryFee - discount;
   if (activePage === "compare") {
@@ -745,7 +778,7 @@ function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, pro
         <h2 className="cart-panel-title">Detail {latestOrder.order_number}</h2>
         <p className="history-side-subtitle">{latestOrder.businessNames}</p>
         <div className="order-timeline">
-          {["Dipesan", "Diproses", "Siap diambil"].map((step) => <div className={`timeline-step${["Dipesan", "Diproses", "Siap diambil", "Selesai"].indexOf(latestOrder.status) >= ["Dipesan", "Diproses", "Siap diambil"].indexOf(step) ? " complete" : ""}`} key={step}><span />{step}</div>)}
+          {["Dipesan", "Diproses", "Siap diambil", "Selesai"].map((step) => <div className={`timeline-step${["Dipesan", "Diproses", "Siap diambil", "Selesai"].indexOf(latestOrder.status) >= ["Dipesan", "Diproses", "Siap diambil", "Selesai"].indexOf(step) ? " complete" : ""}`} key={step}><span />{step}</div>)}
         </div>
         <div className="cart-totals history-side-total"><div className="cart-total"><strong>Total</strong><strong>{formatCurrency(latestOrder.total)}</strong></div></div>
         <button className="primary-button cart-submit" type="button" onClick={() => onCheckout()}>Buat pesanan baru</button>
@@ -807,8 +840,8 @@ function CartPanel({ entries, onChangeQuantity, fulfillment, setFulfillment, pro
       {activePage === "home" && <><form className="promo-field" onSubmit={(event) => { event.preventDefault(); const valid = promo.trim().toUpperCase() === "MAHASISWA"; setPromoApplied(valid); setPromoMessage(valid ? "Promo berhasil diterapkan." : "Kode promo tidak valid."); }}><input aria-label="Kode promo" placeholder="Kode promo" value={promo} onChange={(event) => { setPromo(event.target.value); setPromoApplied(false); setPromoMessage(""); }} /><button type="submit">{promoApplied ? "AKTIF" : "MAHASISWA"}</button></form>{promoMessage && <p className={`promo-message${promoApplied ? "" : " error-notice"}`} role={promoApplied ? "status" : "alert"}>{promoMessage}</p>}</>}
       {activePage === "checkout" && <p className="checkout-estimate">Estimasi siap 15 menit</p>}
       <div className="cart-totals"><div><span>Subtotal</span><span>{formatCurrency(subtotal)}</span></div>{activePage !== "checkout" && <div><span>Ongkir</span><span>{formatCurrency(deliveryFee)}</span></div>}      {promoApplied && <div><span>Promo</span><span>− {formatCurrency(discount)}</span></div>}<div className="cart-total"><strong>Total</strong><strong>{formatCurrency(total)}</strong></div></div>
-      <button className="primary-button cart-submit" type={activePage === "checkout" ? "submit" : "button"} form={activePage === "checkout" ? "checkout-form" : undefined} disabled={!entries.length || (activePage === "checkout" && submittingOrder)} onClick={activePage === "checkout" ? undefined : onCheckout}>{activePage === "checkout" ? submittingOrder ? "Menyimpan pesanan..." : "Bayar sekarang" : "Pesan sekarang"}</button>
-      <p className="prototype-caption cart-prototype-note">{user ? "Pesanan akan tersimpan di akunmu." : "Masuk untuk checkout dan simpan riwayat pesanan."}</p>
+      <button className="primary-button cart-submit" type={activePage === "checkout" ? "submit" : "button"} form={activePage === "checkout" ? "checkout-form" : undefined} disabled={!entries.length || (activePage === "checkout" && submittingOrder)} onClick={activePage === "checkout" ? undefined : onCheckout}>{activePage === "checkout" ? submittingOrder ? "Menyimpan pesanan..." : user?.isDemo ? "Buat pesanan demo" : "Bayar sekarang" : "Pesan sekarang"}</button>
+      <p className="prototype-caption cart-prototype-note">{user?.isDemo ? "Mode demo: pesanan disimpan di browser ini tanpa pembayaran sungguhan." : user ? "Pesanan akan tersimpan di akunmu." : "Masuk untuk checkout dan simpan riwayat pesanan."}</p>
     </aside>
   );
 }
@@ -835,10 +868,12 @@ export default function Home() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [pendingCheckout, setPendingCheckout] = useState(false);
   const [authUser, setAuthUser] = useState(null);
+  const demoSessionRef = useRef(false);
   const [accountLoading, setAccountLoading] = useState(false);
   const [accountError, setAccountError] = useState("");
   const [accountRefresh, setAccountRefresh] = useState(0);
   const [orders, setOrders] = useState([]);
+  const [demoOrders, setDemoOrders] = useState([]);
   const [profile, setProfile] = useState({ full_name: "", phone: "", address: "" });
   const [savingProfile, setSavingProfile] = useState(false);
   const [submittingOrder, setSubmittingOrder] = useState(false);
@@ -852,20 +887,35 @@ export default function Home() {
   const [filters, setFilters] = useState({ maxPrice: null, maxDistance: null, minRating: null });
 
   useEffect(() => {
+    function syncDemoOrders() {
+      try {
+        setDemoOrders(getDemoOrders());
+        setOrderNotice("");
+      } catch (error) {
+        setDemoOrders([]);
+        setOrderNotice(`Gagal memuat pesanan demo: ${error.message}`);
+      }
+    }
+
+    syncDemoOrders();
+    return subscribeToDemoOrders(syncDemoOrders);
+  }, []);
+
+  useEffect(() => {
     if (!supabase) return;
 
     let active = true;
     supabase.auth.getSession().then(({ data, error }) => {
-      if (!active) return;
+      if (!active || demoSessionRef.current) return;
       if (error) setAccountError(`Gagal memeriksa sesi akun: ${error.message}`);
       setAuthUser(data.session?.user ?? null);
     }).catch((error) => {
-      if (!active) return;
+      if (!active || demoSessionRef.current) return;
       setAccountError(`Gagal memeriksa sesi akun: ${error.message}`);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!active) return;
+      if (!active || demoSessionRef.current) return;
       setAuthUser(session?.user ?? null);
       if (!session) {
         setOrders([]);
@@ -984,7 +1034,7 @@ export default function Home() {
   }, [businessRefresh]);
 
   useEffect(() => {
-    if (!authUser || !supabase) return;
+    if (!authUser || authUser.isDemo || !supabase) return;
 
     let active = true;
     Promise.resolve().then(async () => {
@@ -1034,6 +1084,7 @@ export default function Home() {
     return business && product ? [{ ...entry, business, product }] : [];
   }), [businesses, cart]);
   const subtotal = cartEntries.reduce((total, entry) => total + entry.product.price * entry.quantity, 0);
+  const customerOrders = authUser?.isDemo ? demoOrders : orders;
   const savedStores = businesses.filter((business) => savedIds.includes(business.id));
   const visibleBusinesses = businesses.filter((business) =>
     (!activeCategory || business.category === activeCategory) &&
@@ -1071,16 +1122,30 @@ export default function Home() {
   }
 
   function handleAuthenticated(user) {
+    demoSessionRef.current = Boolean(user.isDemo);
     setAuthUser(user);
     setLoginOpen(false);
     setOrderNotice("");
-    if (pendingCheckout) {
+    if (user.isDemo) {
+      setProfile({ full_name: user.user_metadata?.full_name || "Pelanggan Demo", phone: "", address: "" });
+      setOrders([]);
+      setAccountError("");
+      setAccountLoading(false);
+    }
+    if (pendingCheckout && user.isDemo) {
+      setPendingCheckout(false);
+      setActivePage("checkout");
+    } else if (pendingCheckout) {
       setPendingCheckout(false);
       setActivePage("checkout");
     }
   }
 
   async function registerOwnerBusiness(details) {
+    if (authUser?.isDemo) {
+      setOwnerError("Akun demo hanya untuk mencoba tampilan dan tidak dapat mendaftarkan UMKM.");
+      return false;
+    }
     if (!supabase || !authUser) {
       setOwnerError("Masuk ke akun LokaLink sebelum mendaftarkan UMKM.");
       return false;
@@ -1115,11 +1180,20 @@ export default function Home() {
       setOrderNotice("Masuk atau daftar terlebih dahulu untuk melanjutkan checkout.");
       return;
     }
+    if (cartEntries.length === 0) {
+      setActivePage("home");
+      setOrderNotice("Pilih menu UMKM terlebih dahulu untuk membuat pesanan.");
+      return;
+    }
     setOrderNotice("");
     setActivePage("checkout");
   }
 
   async function saveProfile() {
+    if (authUser?.isDemo) {
+      setProfileNotice("Perubahan hanya berlaku selama sesi demo dan tidak tersimpan.");
+      return;
+    }
     if (!supabase || !authUser) {
       setProfileNotice("Gagal menyimpan: masuk ke akun Supabase terlebih dahulu.");
       return;
@@ -1144,18 +1218,109 @@ export default function Home() {
   }
 
   async function signOut() {
+    if (authUser?.isDemo) {
+      demoSessionRef.current = false;
+      setAuthUser(null);
+      setOrders([]);
+      setProfile({ full_name: "", phone: "", address: "" });
+      setLoginOpen(false);
+      setActivePage("home");
+      setOrderNotice("");
+      setProfileNotice("");
+      return;
+    }
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) {
       setOrderNotice(`Gagal keluar: ${error.message}`);
       return;
     }
+    demoSessionRef.current = false;
     setLoginOpen(false);
     setActivePage("home");
     setOrderNotice("");
   }
 
+  function resetDemoOrderHistory() {
+    try {
+      clearDemoOrders();
+      setDemoOrders([]);
+      setOrderNotice("Pesanan demo dihapus dari browser ini.");
+    } catch (error) {
+      setOrderNotice(`Gagal menghapus pesanan demo: ${error.message}`);
+    }
+  }
+
   async function placeOrder(details) {
+    if (authUser?.isDemo) {
+      if (cartEntries.length === 0) {
+        setOrderNotice("Keranjang masih kosong.");
+        return;
+      }
+
+      const distinctBusinesses = [...new Set(cartEntries.map((entry) => entry.business.name))];
+      if (distinctBusinesses.length !== 1 || distinctBusinesses[0] !== DEMO_BUSINESS_NAME) {
+        setOrderNotice(`Pesanan demo saat ini hanya terhubung ke ${DEMO_BUSINESS_NAME}.`);
+        return;
+      }
+
+      const business = cartEntries[0].business;
+      const now = new Date().toISOString();
+      const subtotalAmount = cartEntries.reduce((sum, entry) => sum + entry.product.price * entry.quantity, 0);
+      const deliveryFee = fulfillment === "Antar" ? DEMO_DELIVERY_FEE : 0;
+      const discount = promoApplied ? Math.min(2000, subtotalAmount) : 0;
+      const orderId = `demo-${crypto.randomUUID()}`;
+      const order = {
+        id: orderId,
+        order_number: `LL-DEMO-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`,
+        buyer_name: details.buyerName.trim(),
+        phone: details.phone.trim(),
+        address: details.address.trim(),
+        fulfillment,
+        pickup_time: details.pickupTime,
+        note: details.note.trim(),
+        total: subtotalAmount + deliveryFee - discount,
+        revenue: subtotalAmount - discount,
+        delivery_fee: deliveryFee,
+        status: "Dipesan",
+        delivery_status: fulfillment === "Antar" ? "Menunggu kurir" : "Tidak perlu kurir",
+        delivery_driver_id: null,
+        payment_method: "DEMO",
+        payment_status: "demo",
+        demo_order: true,
+        business_id: business.id,
+        business_name: business.name,
+        business_names: business.name,
+        businessNames: business.name,
+        created_at: now,
+        items: cartEntries.map((entry) => ({
+          id: `${orderId}-${entry.product.id}`,
+          order_id: orderId,
+          business_id: business.id,
+          product_id: entry.product.id,
+          business_name: business.name,
+          product_name: entry.product.name,
+          quantity: entry.quantity,
+          unit_price: entry.product.price,
+        })),
+      };
+
+      setSubmittingOrder(true);
+      setOrderNotice("");
+      try {
+        setDemoOrders(addDemoOrder(order));
+        setCart([]);
+        setPromoApplied(false);
+        setPromoMessage("");
+        setActivePage("history");
+        setOrderNotice(`Pesanan demo ${order.order_number} terkirim ke ${DEMO_BUSINESS_NAME}. Tidak ada pembayaran sungguhan.`);
+      } catch (error) {
+        setOrderNotice(`Gagal menyimpan pesanan demo: ${error.message}`);
+      } finally {
+        setSubmittingOrder(false);
+      }
+      return;
+    }
     if (!authUser || !supabase) {
       setOrderNotice("Masuk dengan Supabase sebelum membuat pesanan.");
       setLoginOpen(true);
@@ -1216,7 +1381,7 @@ export default function Home() {
   }
 
   async function submitPaymentProof(order, file) {
-    if (!authUser || !supabase) {
+    if (!authUser || authUser.isDemo || !supabase) {
       throw new Error("Masuk kembali ke akun sebelum mengirim bukti pembayaran.");
     }
 
@@ -1281,23 +1446,24 @@ export default function Home() {
     <div className="app-shell">
       <Sidebar activePage={activePage === "menu" || activePage === "category" ? "home" : activePage} setActivePage={(page) => { setActivePage(page); setActiveCategory(""); }} onLogin={() => setLoginOpen(true)} onLogout={signOut} user={authUser} onPortalHome={() => setPortalRole("landing")} />
       <main className="main-content">
+        {authUser?.isDemo && <p className="customer-demo-banner">Mode demo pelanggan: gunakan {DEMO_BUSINESS_NAME}. Pesanan dibagikan ke dashboard UMKM/pengantar di tab lain pada browser ini; tidak ada pembayaran sungguhan.</p>}
         {accountError && <p className="order-notice error-notice" role="alert">{accountError}</p>}
         {businessError && <p className={`order-notice${businessError.startsWith("Katalog tetap tampil") ? " catalog-warning" : " error-notice"}`} role={businessError.startsWith("Katalog tetap tampil") ? "status" : "alert"}>{businessError}</p>}
-        {activePage === "home" && <HomeView businessesToShow={visibleBusinesses} businessLoading={businessLoading} search={search} setSearch={setSearch} onCategory={setCategory} onOpen={openBusiness} onToggleSave={toggleSaved} savedIds={savedIds} onNavigate={setActivePage} orders={orders} />}
+        {activePage === "home" && <HomeView businessesToShow={visibleBusinesses} businessLoading={businessLoading} search={search} setSearch={setSearch} onCategory={setCategory} onOpen={openBusiness} onToggleSave={toggleSaved} savedIds={savedIds} onNavigate={setActivePage} orders={customerOrders} />}
         {activePage === "menu" && activeBusiness && <MenuView business={activeBusiness} cart={cart} onAdd={(business, product) => addToCart(business, product)} />}
         {activePage === "menu" && !activeBusiness && <div className="page-view empty-card"><h2>UMKM tidak tersedia</h2><p>Usaha ini sudah tidak tersedia di katalog.</p></div>}
         {activePage === "category" && <CategoryView category={activeCategory} stores={visibleBusinesses} onOpen={openBusiness} onToggleSave={toggleSaved} savedIds={savedIds} />}
         {activePage === "compare" && <CompareView savedStores={savedStores} selectedIds={selectedIds} setSelectedIds={setSelectedIds} onOpen={openBusiness} />}
-        {activePage === "history" && <HistoryView orders={orders} loading={accountLoading} businesses={businesses} onContinuePayment={(order) => { setPaymentOrder(order); setOrderNotice(""); setActivePage("payment"); }} />}
+        {activePage === "history" && <HistoryView orders={customerOrders} loading={authUser?.isDemo ? false : accountLoading} businesses={businesses} onContinuePayment={(order) => { setPaymentOrder(order); setOrderNotice(""); setActivePage("payment"); }} isDemo={authUser?.isDemo} onClearDemoOrders={resetDemoOrderHistory} />}
         {activePage === "profile" && authUser
           ? <ProfileView user={authUser} profile={profile} onChangeProfile={(field, value) => setProfile((current) => ({ ...current, [field]: value }))} onLogout={signOut} onSaveProfile={saveProfile} savedCount={savedIds.length} saveNotice={profileNotice} saving={savingProfile} />
           : activePage === "profile" && <div className="page-view empty-card"><h2>Masuk untuk melihat profil</h2><p>Daftar akun agar profil dan pesanan tersimpan secara pribadi.</p><button className="primary-button" type="button" onClick={() => setLoginOpen(true)}>Masuk / Daftar</button></div>}
-        {activePage === "checkout" && <CheckoutView cartEntries={cartEntries} onBack={() => setActivePage("home")} onPlaceOrder={placeOrder} profile={profile} onChangeProfile={(field, value) => setProfile((current) => ({ ...current, [field]: value }))} fulfillment={fulfillment} promoApplied={promoApplied} submitting={submittingOrder} />}
+        {activePage === "checkout" && <CheckoutView cartEntries={cartEntries} onBack={() => setActivePage("home")} onPlaceOrder={placeOrder} profile={profile} onChangeProfile={(field, value) => setProfile((current) => ({ ...current, [field]: value }))} fulfillment={fulfillment} promoApplied={promoApplied} submitting={submittingOrder} isDemo={authUser?.isDemo} />}
         {activePage === "payment" && paymentOrder && <PaymentView order={paymentOrder} onSubmitProof={submitPaymentProof} onBackToHistory={() => setActivePage("history")} submitting={submittingPaymentProof} />}
         {activePage === "owner-registration" && <OwnerRegistrationView user={authUser} profile={profile} onLogin={() => setLoginOpen(true)} onRegister={registerOwnerBusiness} saving={savingOwnerBusiness} notice={ownerNotice} error={ownerError} />}
         {orderNotice && <p className={`order-notice${orderNotice.startsWith("Gagal") ? " error-notice" : ""}`} role={orderNotice.startsWith("Gagal") ? "alert" : "status"}><span>{orderNotice}</span><button type="button" onClick={() => setOrderNotice("")}>Tutup</button></p>}
       </main>
-      <CartPanel entries={cartEntries} onChangeQuantity={changeQuantity} fulfillment={fulfillment} setFulfillment={setFulfillment} promo={promo} setPromo={setPromo} promoApplied={promoApplied} setPromoApplied={setPromoApplied} promoMessage={promoMessage} setPromoMessage={setPromoMessage} subtotal={subtotal} activePage={activePage} savedStores={savedStores} comparedStores={savedStores.filter((business) => selectedIds.includes(business.id))} onClearSaved={() => { setSavedIds([]); setSelectedIds([]); }} onLogin={() => authUser ? setActivePage("profile") : setLoginOpen(true)} onSaveProfile={saveProfile} filters={filters} setFilters={setFilters} onCheckout={beginCheckout} user={authUser} orders={orders} profile={profile} submittingOrder={submittingOrder} paymentOrder={paymentOrder} />
+      <CartPanel entries={cartEntries} onChangeQuantity={changeQuantity} fulfillment={fulfillment} setFulfillment={setFulfillment} promo={promo} setPromo={setPromo} promoApplied={promoApplied} setPromoApplied={setPromoApplied} promoMessage={promoMessage} setPromoMessage={setPromoMessage} subtotal={subtotal} activePage={activePage} savedStores={savedStores} comparedStores={savedStores.filter((business) => selectedIds.includes(business.id))} onClearSaved={() => { setSavedIds([]); setSelectedIds([]); }} onLogin={() => authUser ? setActivePage("profile") : setLoginOpen(true)} onSaveProfile={saveProfile} filters={filters} setFilters={setFilters} onCheckout={beginCheckout} user={authUser} orders={customerOrders} profile={profile} submittingOrder={submittingOrder} paymentOrder={paymentOrder} />
       {loginOpen && <LoginDialog onClose={() => { setLoginOpen(false); setPendingCheckout(false); }} onAuthenticated={handleAuthenticated} />}
     </div>
   );
